@@ -13,7 +13,7 @@ namespace EgyptPlayer.Services
         VolumeUp, VolumeDown, Mute,
         ToggleFullscreen, ExitFullscreen,
         SpeedUp, SpeedDown, SpeedReset, FrameStep,
-        TogglePlaylist, OpenFile, OpenFolder, Screenshot, SearchSubtitles, ToggleOnTop, Settings, ContextMenu, Exit
+        TogglePlaylist, OpenFile, OpenFolder, Screenshot, RecordClip, SearchSubtitles, ToggleOnTop, Settings, ContextMenu, Exit
     }
 
     public enum MouseTrigger
@@ -119,6 +119,7 @@ namespace EgyptPlayer.Services
                 [PlayerAction.OpenFile] = new[] { K(Key.O, ModifierKeys.Control) },
                 [PlayerAction.OpenFolder] = new[] { K(Key.O, ModifierKeys.Control | ModifierKeys.Shift) },
                 [PlayerAction.Screenshot] = new[] { K(Key.E, ModifierKeys.Control) },
+                [PlayerAction.RecordClip] = new[] { K(Key.R) },
                 [PlayerAction.SearchSubtitles] = new[] { K(Key.S, ModifierKeys.Control | ModifierKeys.Shift) },
                 [PlayerAction.ToggleOnTop] = new[] { K(Key.T, ModifierKeys.Control) },
                 [PlayerAction.Settings] = new[] { K(Key.F5), K(Key.P, ModifierKeys.Control) },

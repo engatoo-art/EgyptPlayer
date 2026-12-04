@@ -23,14 +23,20 @@ namespace EgyptPlayer.Services
             "tak", "thd", "tta", "voc", "w64", "wav", "wma", "wv"
         };
 
+        public static readonly string[] Images =
+        {
+            "jpg", "jpeg", "jfif", "png", "bmp", "gif", "webp", "tif", "tiff", "ico", "heic", "heif", "avif", "jxr", "wdp"
+        };
+
         public static readonly string[] Playlists = { "m3u", "m3u8", "pls" };
         public static readonly string[] Subtitles = { "srt", "ass", "ssa", "sub", "vtt", "smi", "idx", "txt" };
 
         static readonly HashSet<string> _video = new HashSet<string>(Video, StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> _audio = new HashSet<string>(Audio, StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> _img = new HashSet<string>(Images, StringComparer.OrdinalIgnoreCase);
         static readonly HashSet<string> _pls = new HashSet<string>(Playlists, StringComparer.OrdinalIgnoreCase);
 
-        public static IEnumerable<string> AllExtensions => Video.Concat(Audio).Concat(Playlists);
+        public static IEnumerable<string> AllExtensions => Video.Concat(Audio).Concat(Images).Concat(Playlists);
 
         static string Ext(string path)
         {
@@ -41,6 +47,9 @@ namespace EgyptPlayer.Services
         public static bool IsAudio(string p) => _audio.Contains(Ext(p));
         public static bool IsPlaylist(string p) => _pls.Contains(Ext(p));
         public static bool IsMedia(string p) => IsVideo(p) || IsAudio(p);
+        public static bool IsImage(string p) => _img.Contains(Ext(p));
+        /// <summary>Anything the player can open: video, audio or picture.</summary>
+        public static bool IsPlayable(string p) => IsMedia(p) || IsImage(p);
 
         public static bool IsUrl(string s)
         {
@@ -55,10 +64,10 @@ namespace EgyptPlayer.Services
             }
         }
 
-        public static List<string> EnumerateFolder(string dir, bool recursive)
+        public static List<string> EnumerateFolder(string dir, bool recursive, Func<string, bool> filter = null)
         {
             var opts = new EnumerationOptions { RecurseSubdirectories = recursive, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
-            var list = Directory.EnumerateFiles(dir, "*", opts).Where(IsMedia).ToList();
+            var list = Directory.EnumerateFiles(dir, "*", opts).Where(filter ?? (Func<string, bool>)IsPlayable).ToList();
             list.Sort((a, b) => NativeMethods.StrCmpLogicalW(a, b));
             return list;
         }
@@ -67,9 +76,10 @@ namespace EgyptPlayer.Services
         {
             string Pat(IEnumerable<string> e) => string.Join(";", e.Select(x => "*." + x));
             var sb = new StringBuilder();
-            sb.Append(Loc.L("MediaFiles")).Append('|').Append(Pat(Video.Concat(Audio).Concat(Playlists)));
+            sb.Append(Loc.L("MediaFiles")).Append('|').Append(Pat(Video.Concat(Audio).Concat(Images).Concat(Playlists)));
             sb.Append('|').Append(Loc.L("VideoFiles")).Append('|').Append(Pat(Video));
             sb.Append('|').Append(Loc.L("AudioFiles")).Append('|').Append(Pat(Audio));
+            sb.Append('|').Append(Loc.L("ImageFiles")).Append('|').Append(Pat(Images));
             sb.Append('|').Append(Loc.L("PlaylistFiles")).Append('|').Append(Pat(Playlists));
             sb.Append('|').Append(Loc.L("AllFiles")).Append("|*.*");
             return sb.ToString();

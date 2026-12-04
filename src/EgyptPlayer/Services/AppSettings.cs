@@ -68,7 +68,19 @@ namespace EgyptPlayer.Services
         /// <summary>Normal / Borderless</summary>
         public string WindowFrame { get; set; } = "Normal";
         public bool DragToMove { get; set; } = true;
-        public int AutoHideSeconds { get; set; } = 3;
+        public int AutoHideSeconds { get; set; } = 1;
+        /// <summary>Bottom = controls appear only when the mouse is near them; AnyMove = on any mouse movement.</summary>
+        public string ShowControlsMode { get; set; } = "Bottom";
+        public bool ShowTopTitle { get; set; } = true;
+        public int TitleFontSize { get; set; } = 24;
+
+        // ----- Pictures & captures -----
+        public int SlideshowSeconds { get; set; } = 3;
+        /// <summary>Where screenshots and recorded clips are saved ("" = Pictures\Egypt.Player).</summary>
+        public string CaptureFolder { get; set; } = "";
+
+        /// <summary>Used to migrate settings from older versions.</summary>
+        public int SettingsVersion { get; set; }
         public bool ShowOsd { get; set; } = true;
         /// <summary>Control-bar buttons the user switched off.</summary>
         public List<string> HiddenButtons { get; set; } = new List<string>();
@@ -98,6 +110,18 @@ namespace EgyptPlayer.Services
 
         static string FilePath => Path.Combine(AppPaths.DataDir, "settings.json");
 
+        public string CaptureDir
+        {
+            get
+            {
+                var d = string.IsNullOrWhiteSpace(CaptureFolder)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player")
+                    : CaptureFolder;
+                Directory.CreateDirectory(d);
+                return d;
+            }
+        }
+
         public static AppSettings Load()
         {
             AppSettings s = null;
@@ -126,7 +150,18 @@ namespace EgyptPlayer.Services
             if (s.WindowFrame != "Borderless") s.WindowFrame = "Normal";
             s.CustomWidth = Math.Clamp(s.CustomWidth, 480, 7680);
             s.CustomHeight = Math.Clamp(s.CustomHeight, 300, 4320);
+            if (s.SettingsVersion < 2)
+            {
+                // 1.0.1: controls hide 1 s after the mouse leaves them
+                s.AutoHideSeconds = 1;
+                s.ShowControlsMode = "Bottom";
+                s.SettingsVersion = 2;
+            }
             s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
+            if (s.ShowControlsMode != "AnyMove") s.ShowControlsMode = "Bottom";
+            s.TitleFontSize = Math.Clamp(s.TitleFontSize, 12, 60);
+            s.SlideshowSeconds = Math.Clamp(s.SlideshowSeconds, 1, 300);
+            s.CaptureFolder ??= "";
             s.SubDLKey ??= "";
             s.SubSourceKey ??= "";
             if (string.IsNullOrEmpty(s.SubtitleLang)) s.SubtitleLang = "ar";
