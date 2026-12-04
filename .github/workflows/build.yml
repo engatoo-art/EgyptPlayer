@@ -1,0 +1,64 @@
+name: Build & Release Egypt.Player
+
+on:
+  push:
+    branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Work out the version
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "release") {
+            $v = "${{ github.event.release.tag_name }}".Trim().TrimStart('v','V')
+          } else {
+            $v = ([xml](Get-Content src/EgyptPlayer/EgyptPlayer.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          }
+          if ($v -notmatch '^\d+\.\d+(\.\d+)?$') { throw "Tag must look like v1.2.0 (got '$v')" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Building version $v for $env:GITHUB_REPOSITORY"
+
+      - name: Publish (self-contained, x64)
+        run: dotnet publish src/EgyptPlayer/EgyptPlayer.csproj -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version=${{ steps.ver.outputs.version }} -p:UpdateRepo=${{ github.repository }} -o publish
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe not found" }
+          & $iscc.FullName "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer\EgyptPlayer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EgyptPlayer-Setup-${{ steps.ver.outputs.version }}
+          path: dist/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EgyptPlayer-Portable-${{ steps.ver.outputs.version }}
+          path: publish/
+
+      - name: Attach the installer to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
