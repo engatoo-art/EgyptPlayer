@@ -72,6 +72,8 @@ namespace EgyptPlayer.Services
         /// <summary>Bottom = controls appear only when the mouse is near them; AnyMove = on any mouse movement.</summary>
         public string ShowControlsMode { get; set; } = "Bottom";
         public bool ShowTopTitle { get; set; } = true;
+        /// <summary>None / Spectrum / Spectrum3D / Goom / ProjectM / Scope — picture shown while music plays.</summary>
+        public string AudioVisual { get; set; } = "Spectrum";
         public int TitleFontSize { get; set; } = 24;
 
         // ----- Pictures & captures -----
@@ -159,6 +161,7 @@ namespace EgyptPlayer.Services
             }
             s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
             if (s.ShowControlsMode != "AnyMove") s.ShowControlsMode = "Bottom";
+            if (!new[] { "None", "Spectrum", "Spectrum3D", "Goom", "ProjectM", "Scope" }.Contains(s.AudioVisual)) s.AudioVisual = "Spectrum";
             s.TitleFontSize = Math.Clamp(s.TitleFontSize, 12, 60);
             s.SlideshowSeconds = Math.Clamp(s.SlideshowSeconds, 1, 300);
             s.CaptureFolder ??= "";

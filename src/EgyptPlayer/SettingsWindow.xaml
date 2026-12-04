@@ -177,6 +177,16 @@
                     <TextBlock Text="{Binding [AutoHide], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                     <ComboBox x:Name="AutoHideCombo" Width="170" HorizontalAlignment="Left" Margin="0,0,0,16" />
 
+                    <TextBlock Text="{Binding [AudioVisual], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <ComboBox x:Name="VisualCombo" Width="380" HorizontalAlignment="Left" Margin="0,0,0,16">
+                        <ComboBoxItem Tag="Spectrum" Content="{Binding [Vis_Spectrum], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="Spectrum3D" Content="{Binding [Vis_Spectrum3D], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="Goom" Content="{Binding [Vis_Goom], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="ProjectM" Content="{Binding [Vis_ProjectM], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="Scope" Content="{Binding [Vis_Scope], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="None" Content="{Binding [Vis_None], Source={x:Static svc:Loc.Instance}}" />
+                    </ComboBox>
+
                     <CheckBox x:Name="TopTitleChk" Content="{Binding [ShowTopTitle], Source={x:Static svc:Loc.Instance}}" />
                     <StackPanel Orientation="Horizontal" Margin="30,4,0,20">
                         <TextBlock Text="{Binding [TitleSize], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />

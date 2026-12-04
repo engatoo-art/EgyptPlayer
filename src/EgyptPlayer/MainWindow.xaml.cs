@@ -57,7 +57,9 @@ namespace EgyptPlayer
         int _tick, _consecutiveErrors, _volume = 80;
         bool _startFullscreen, _maybeDrag;
         DateTime _lastActivity = DateTime.Now, _lastOverPlaylist = DateTime.Now;
-        DateTime? _edgeSince;                       // mouse resting on the right edge since…
+        Rect _prevBounds;                           // window size before full screen
+        bool _visualizing;                          // music file shown with a visualization
+        readonly DispatcherTimer _updateTimer;
         DateTime _lastFullscreenToggle = DateTime.MinValue;
         int _lastKeyTimestamp = -1, _lastMouseTimestamp = -1;
         MouseButton _lastMouseButton = MouseButton.XButton2;
@@ -102,6 +104,9 @@ namespace EgyptPlayer
             _osdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
             _osdTimer.Tick += (s, e) => { _osdTimer.Stop(); Fade(Osd, 0, 350); };
 
+            _updateTimer = new DispatcherTimer { Interval = TimeSpan.FromHours(2) };
+            _updateTimer.Tick += async (s, e) => await CheckUpdatesInBackground(0);
+
             _slideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             _slideTimer.Tick += (s, e) =>
             {
@@ -126,7 +131,11 @@ namespace EgyptPlayer
             Loaded += OnLoaded;
             Closing += OnClosing;
             SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
-            StateChanged += (s, e) => { if (WindowState != WindowState.Minimized && !_isFullscreen) _lastNonMinState = WindowState; };
+            StateChanged += (s, e) =>
+            {
+                if (WindowState != WindowState.Minimized && !_isFullscreen) _lastNonMinState = WindowState;
+                UpdateWindowButtons();
+            };
             ControlBar.SizeChanged += (s, e) =>
             {
                 PlaylistPanel.Margin = new Thickness(0, 0, 0, ControlBar.ActualHeight);
@@ -148,9 +157,11 @@ namespace EgyptPlayer
             RefreshTexts();
             if (S.PlaylistPinned) ShowPlaylist(false);
             ApplyButtonVisibility();
+            UpdateWindowButtons();
             if (_startFullscreen) EnterFullscreen();
             _uiTimer.Start();
-            _ = CheckUpdatesInBackground();
+            _ = CheckUpdatesInBackground(3000);
+            _updateTimer.Start();
             RefreshVisualState();
             if (_startupArgs.Length > 0) OpenPaths(_startupArgs, false);
         }
@@ -185,7 +196,7 @@ namespace EgyptPlayer
         void BringToFront()
         {
             if (WindowState == WindowState.Minimized)
-                WindowState = _isFullscreen ? WindowState.Maximized : _lastNonMinState;
+                WindowState = _isFullscreen ? WindowState.Normal : _lastNonMinState;
             Activate();
             Topmost = true;
             Topmost = false;
@@ -320,6 +331,18 @@ namespace EgyptPlayer
 
             _hasVideo = !MediaFormats.IsAudio(path);
             _videoChecked = false;
+            _visualizing = !_hasVideo && S.AudioVisual != "None";
+            if (_visualizing)
+            {
+                switch (S.AudioVisual)
+                {
+                    case "Spectrum": _media.AddOption(":audio-visual=visual"); _media.AddOption(":effect-list=spectrum"); break;
+                    case "Scope": _media.AddOption(":audio-visual=visual"); _media.AddOption(":effect-list=scope"); break;
+                    case "Spectrum3D": _media.AddOption(":audio-visual=glspectrum"); break;
+                    case "Goom": _media.AddOption(":audio-visual=goom"); break;
+                    case "ProjectM": _media.AddOption(":audio-visual=projectm"); break;
+                }
+            }
             _opening = true;
             _playStarted = DateTime.Now;
             AudioArt.Source = null;
@@ -543,26 +566,44 @@ namespace EgyptPlayer
         void EnterFullscreen()
         {
             if (_isFullscreen) return;
+            var mon = NativeMethods.MonitorBounds(this);      // the monitor the window is on now
+            if (mon == null) return;
             _prevState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+            _prevBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
             _prevStyle = WindowStyle;
             _prevResize = ResizeMode;
             _isFullscreen = true;
-            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            _maybeDrag = false;
+
+            // Cover the whole monitor in one step (no maximize/restore flips) while the window is hidden
+            NativeMethods.Cloak(this, true);
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Maximized;
+            if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+            var r = mon.Value;
+            Left = r.Left; Top = r.Top; Width = r.Width; Height = r.Height;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => NativeMethods.Cloak(this, false)));
+
             FullscreenButton.Content = GUnfull;
+            UpdateWindowButtons();
         }
 
         void ExitFullscreen()
         {
             if (!_isFullscreen) return;
             _isFullscreen = false;
-            WindowState = WindowState.Normal;
+            _maybeDrag = false;
+            NativeMethods.Cloak(this, true);
             WindowStyle = _prevStyle;
             ResizeMode = _prevResize;
-            WindowState = _prevState;
+            if (!_prevBounds.IsEmpty && _prevBounds.Width > 0 && !double.IsInfinity(_prevBounds.Width))
+            {
+                Left = _prevBounds.Left; Top = _prevBounds.Top; Width = _prevBounds.Width; Height = _prevBounds.Height;
+            }
+            if (_prevState == WindowState.Maximized) WindowState = WindowState.Maximized;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => NativeMethods.Cloak(this, false)));
             FullscreenButton.Content = GFull;
+            UpdateWindowButtons();
             OverlayRoot.Cursor = null;
             ThemeManager.ApplyTitleBar(this);
         }
@@ -654,7 +695,7 @@ namespace EgyptPlayer
             var d = src as DependencyObject;
             while (d != null)
             {
-                if (d == ControlBar || d == PlaylistPanel || d == UpdateBanner || d == CapturesPanel || d is ButtonBase || d is Slider || d is ScrollBar) return true;
+                if (d == ControlBar || d == PlaylistPanel || d == UpdateBanner || d == CapturesPanel || d == WinButtons || d is ButtonBase || d is Slider || d is ScrollBar) return true;
                 if (d == OverlayRoot) return false;
                 d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             }
@@ -684,6 +725,7 @@ namespace EgyptPlayer
                 case MouseButton.Left:
                     if (e.ClickCount == 2)
                     {
+                        _maybeDrag = false;
                         _clickTimer.Stop();
                         Execute(InputMap.Mouse(MouseTrigger.LeftDoubleClick));
                     }
@@ -735,6 +777,7 @@ namespace EgyptPlayer
             if (_maybeDrag)
             {
                 if (e.LeftButton != MouseButtonState.Pressed) _maybeDrag = false;
+                else if (_isFullscreen || WindowState != WindowState.Normal) _maybeDrag = false;
                 else if (Math.Abs(p.X - _dragStart.X) > 6 || Math.Abs(p.Y - _dragStart.Y) > 6)
                 {
                     _maybeDrag = false;
@@ -760,15 +803,34 @@ namespace EgyptPlayer
 
             // Mouse rests on the right edge (middle part only, so the window's close/minimize
             // buttons and the corners stay easy to reach) → show the playlist
-            if (!_playlistVisible && IsOnRightEdge(p)) _edgeSince ??= DateTime.Now;
-            else _edgeSince = null;
+            if (!_playlistVisible && IsOnRightEdge(p)) ShowPlaylist(true);
         }
+
+        void UpdateWindowButtons()
+        {
+            WinButtons.Visibility = _isFullscreen || S.WindowFrame == "Borderless" ? Visibility.Visible : Visibility.Collapsed;
+            bool big = _isFullscreen || WindowState == WindowState.Maximized;
+            WinMaxBtn.Content = big ? "\uE923" : "\uE922";
+            WinMaxBtn.ToolTip = Loc.L(_isFullscreen ? "ExitFullscreenTip" : big ? "WinRestore" : "WinMaximize");
+            if (_mp != null) UpdateTopBar(IsActiveState(_mp.State) || _opening || _imageMode);
+        }
+
+        void WinMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+        void WinMax_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isFullscreen) ExitFullscreen();
+            else WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+            UpdateWindowButtons();
+        }
+
+        void WinClose_Click(object sender, RoutedEventArgs e) => Close();
 
         bool IsOnRightEdge(Point p)
         {
             double w = OverlayRoot.ActualWidth, h = OverlayRoot.ActualHeight;
-            double top = 130, bottom = h - ControlBar.ActualHeight - 30;
-            return p.X >= w - 14 && p.Y > top && p.Y < bottom;
+            double top = 100, bottom = h - ControlBar.ActualHeight - 20;
+            return p.X >= w - 16 && p.Y > top && p.Y < bottom;
         }
 
         // =====================================================================
@@ -814,7 +876,7 @@ namespace EgyptPlayer
                 _videoChecked = true;
                 PushVolume();   // make sure the saved volume is applied to the new audio output
                 bool hv = _mp.VideoTrackCount > 0;
-                if (hv != _hasVideo) { _hasVideo = hv; RefreshVisualState(); }
+                if (hv != _hasVideo) { _hasVideo = hv; if (hv) _visualizing = false; RefreshVisualState(); }
                 if (!_hasVideo) LoadAudioInfo();
             }
             else if (!_hasVideo && AudioArt.Source == null && st == VLCState.Playing && _tick % 8 == 0)
@@ -830,7 +892,7 @@ namespace EgyptPlayer
             bool overUi = ControlBar.IsMouseOver || (_playlistVisible && PlaylistPanel.IsMouseOver) || CapturesPanel.IsMouseOver
                           || UpdateBanner.IsMouseOver || _menuOpen || _userSeeking || _dialogOpen;
             if (overUi) _lastActivity = now;
-            bool contentShowing = (st == VLCState.Playing && _hasVideo) || (_imageMode && !_slidePaused);
+            bool contentShowing = (st == VLCState.Playing && (_hasVideo || _visualizing)) || (_imageMode && !_slidePaused);
             bool wantControls = !contentShowing || (now - _lastActivity).TotalSeconds < S.AutoHideSeconds;
             if (wantControls && !_controlsVisible) ShowControls();
             else if (!wantControls && _controlsVisible) HideControls();
@@ -838,13 +900,6 @@ namespace EgyptPlayer
             bool hideCursor = contentShowing && !overUi && (now - _lastMouseMove).TotalSeconds > Math.Max(1.5, S.AutoHideSeconds);
             var cursor = hideCursor ? Cursors.None : null;
             if (OverlayRoot.Cursor != cursor) OverlayRoot.Cursor = cursor;
-
-            // Open the playlist when the mouse has rested on the right edge for a moment
-            if (_edgeSince.HasValue && !_playlistVisible && !_dialogOpen && !_menuOpen)
-            {
-                if (!IsOnRightEdge(_lastMousePos) || !OverlayRoot.IsMouseOver) _edgeSince = null;
-                else if ((now - _edgeSince.Value).TotalMilliseconds >= 350) { _edgeSince = null; ShowPlaylist(true); }
-            }
 
             // The playlist opened from the right edge closes shortly after the mouse leaves it
             if (_playlistVisible && PlaylistPanel.IsMouseOver) _lastOverPlaylist = now;
@@ -865,7 +920,7 @@ namespace EgyptPlayer
             var st = _mp.State;
             bool active = IsActiveState(st) || _opening || _imageMode;
             WelcomePanel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-            AudioPanel.Visibility = active && !_hasVideo && !_imageMode ? Visibility.Visible : Visibility.Collapsed;
+            AudioPanel.Visibility = active && !_hasVideo && !_imageMode && !_visualizing ? Visibility.Visible : Visibility.Collapsed;
             bool playing = _imageMode ? !_slidePaused : st == VLCState.Playing;
             UpdateTopBar(active);
             PlayPauseButton.Content = playing ? GPause : GPlay;
@@ -877,7 +932,7 @@ namespace EgyptPlayer
                 if (!_controlsVisible) ShowControls();
                 if (_current == null) { TitleText.Text = ""; Title = "Egypt.Player"; }
             }
-            NativeMethods.KeepAwake(playing && _hasVideo);
+            NativeMethods.KeepAwake(playing && (_hasVideo || _visualizing));
         }
 
         void LoadAudioInfo()
@@ -885,12 +940,14 @@ namespace EgyptPlayer
             if (_media == null) return;
             try
             {
-                string title = _media.Meta(MetadataType.Title);
-                string artist = _media.Meta(MetadataType.Artist);
-                string album = _media.Meta(MetadataType.Album);
+                string title = MediaFormats.FixArabic(_media.Meta(MetadataType.Title));
+                string artist = MediaFormats.FixArabic(_media.Meta(MetadataType.Artist));
+                string album = MediaFormats.FixArabic(_media.Meta(MetadataType.Album));
                 string art = _media.Meta(MetadataType.ArtworkURL);
                 AudioTitle.Text = string.IsNullOrWhiteSpace(title) ? _current?.Name : title;
                 AudioArtist.Text = string.Join("  —  ", new[] { artist, album }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (_visualizing && S.ShowTopTitle)
+                    TopTitleText.Text = string.Join("  —  ", new[] { AudioTitle.Text, artist }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 if (!string.IsNullOrEmpty(art) && Uri.TryCreate(art, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath))
                 {
                     var bmp = new BitmapImage();
@@ -940,6 +997,7 @@ namespace EgyptPlayer
             _controlsVisible = false;
             Fade(ControlBar, 0, 250);
             Fade(TopBar, 0, 250);
+            TopBar.IsHitTestVisible = false;
             ControlBar.IsHitTestVisible = false;
         }
 
@@ -948,6 +1006,7 @@ namespace EgyptPlayer
             _controlsVisible = true;
             Fade(ControlBar, 1, 120);
             Fade(TopBar, 1, 120);
+            TopBar.IsHitTestVisible = true;
             ControlBar.IsHitTestVisible = true;
         }
 
@@ -1070,6 +1129,7 @@ namespace EgyptPlayer
                 InputMap.Rebuild();
                 ApplyFrameStyle();
                 ApplyButtonVisibility();
+                UpdateWindowButtons();
                 RefreshTexts();
             }
             if (w.InstallerStarted) Close();
@@ -1220,9 +1280,11 @@ namespace EgyptPlayer
 
         void UpdateTopBar(bool active)
         {
-            bool show = S.ShowTopTitle && active && _current != null;
-            TopBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            if (!show) return;
+            bool showTitle = S.ShowTopTitle && active && _current != null;
+            bool needButtons = _isFullscreen || S.WindowFrame == "Borderless";   // compact mode has no title bar
+            TopBar.Visibility = showTitle || needButtons ? Visibility.Visible : Visibility.Collapsed;
+            TopTitleText.Visibility = showTitle ? Visibility.Visible : Visibility.Hidden;
+            if (!showTitle) return;
             TopTitleText.FontSize = S.TitleFontSize;
             TopTitleText.Text = MediaFormats.IsUrl(_current.FullPath) ? _current.Name : Path.GetFileNameWithoutExtension(_current.Name);
         }
@@ -1389,13 +1451,12 @@ namespace EgyptPlayer
         //  Updates
         // =====================================================================
 
-        async Task CheckUpdatesInBackground()
+        async Task CheckUpdatesInBackground(int delayMs)
         {
             try
             {
-                if (!S.AutoCheckUpdates || !AppInfo.CanUpdate) return;
-                if ((DateTime.Now - S.LastUpdateCheck).TotalHours < 6) return;
-                await Task.Delay(4000);
+                if (!S.AutoCheckUpdates || !AppInfo.CanUpdate || _pendingUpdate != null) return;
+                if (delayMs > 0) await Task.Delay(delayMs);
                 var info = await UpdateService.CheckAsync();
                 S.LastUpdateCheck = DateTime.Now;
                 if (info == null || info.VersionText == S.SkippedVersion) return;
@@ -1508,7 +1569,7 @@ namespace EgyptPlayer
 
         void SavePlacement()
         {
-            var r = WindowState == WindowState.Normal && !_isFullscreen ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            var r = _isFullscreen ? _prevBounds : WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
             if (!r.IsEmpty && r.Width > 0 && !double.IsInfinity(r.Width))
             {
                 S.WinLeft = r.Left; S.WinTop = r.Top; S.WinWidth = r.Width; S.WinHeight = r.Height;

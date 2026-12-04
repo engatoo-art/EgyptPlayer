@@ -85,6 +85,38 @@ namespace EgyptPlayer.Services
             return sb.ToString();
         }
 
+        static MediaFormats() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+        /// <summary>
+        /// Old Arabic MP3 tags are stored as Windows-1256 but read as Latin, giving text like "ÍÓä ãáãí".
+        /// This turns them back into Arabic.
+        /// </summary>
+        public static string FixArabic(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s;
+            bool suspicious = false;
+            var bytes = new List<byte>(s.Length);
+            Encoding cp1252;
+            try { cp1252 = Encoding.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ReplacementFallback); }
+            catch { return s; }
+            foreach (char c in s)
+            {
+                if (c >= 0x0600 && c <= 0x06FF) return s;            // already Arabic
+                if (c <= 0xFF) { bytes.Add((byte)c); if (c >= 0x80) suspicious = true; continue; }
+                try { bytes.AddRange(cp1252.GetBytes(new[] { c })); suspicious = true; }
+                catch { return s; }                                  // real Unicode text – leave it
+            }
+            if (!suspicious) return s;
+            try
+            {
+                var ar = Encoding.GetEncoding(1256).GetString(bytes.ToArray());
+                int arabic = ar.Count(ch => ch >= 0x0600 && ch <= 0x06FF);
+                int letters = ar.Count(char.IsLetter);
+                return arabic >= 2 && arabic * 2 >= letters ? ar : s;
+            }
+            catch { return s; }
+        }
+
         public static string SubtitleFilter() =>
             Loc.L("SubtitleFiles") + "|" + string.Join(";", Subtitles.Select(x => "*." + x)) + "|" + Loc.L("AllFiles") + "|*.*";
     }

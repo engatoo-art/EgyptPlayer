@@ -248,6 +248,20 @@ namespace EgyptPlayer.Services
             ["Btn_Record"] = new[] { "Record a clip", "تسجيل مقطع", "Enregistrer un extrait" },
             ["Act_RecordClip"] = new[] { "Record a clip (start / stop)", "تسجيل مقطع (بدء / إيقاف)", "Enregistrer un extrait (début / fin)" },
 
+
+            // ---------- 1.0.3 ----------
+            ["WinMinimize"] = new[] { "Minimize", "تصغير", "Réduire" },
+            ["WinMaximize"] = new[] { "Maximize", "تكبير", "Agrandir" },
+            ["WinRestore"] = new[] { "Restore", "استعادة الحجم", "Restaurer" },
+            ["ExitFullscreenTip"] = new[] { "Exit full screen", "الخروج من ملء الشاشة", "Quitter le plein écran" },
+            ["AudioVisual"] = new[] { "While music plays, show", "أثناء تشغيل الصوت اعرض", "Pendant la musique, afficher" },
+            ["Vis_Spectrum"] = new[] { "Spectrum (bars)", "Spectrum (أعمدة الصوت)", "Spectre (barres)" },
+            ["Vis_Spectrum3D"] = new[] { "3D spectrum", "Spectrum ثلاثي الأبعاد", "Spectre 3D" },
+            ["Vis_Goom"] = new[] { "Goom (colourful, MilkDrop-style)", "Goom (ألوان متحركة زي MilkDrop)", "Goom (coloré, style MilkDrop)" },
+            ["Vis_ProjectM"] = new[] { "projectM / MilkDrop (experimental)", "projectM / MilkDrop (تجريبي)", "projectM / MilkDrop (expérimental)" },
+            ["Vis_Scope"] = new[] { "Oscilloscope (sound wave)", "موجة الصوت", "Oscilloscope (onde)" },
+            ["Vis_None"] = new[] { "Album cover only", "صورة الألبوم بس", "Pochette seulement" },
+
             // ---------- Themes ----------
             ["Theme_Black"] = new[] { "Black", "أسود", "Noir" },
             ["Theme_Midnight"] = new[] { "Midnight blue", "أزرق ليلي", "Bleu nuit" },

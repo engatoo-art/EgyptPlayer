@@ -105,6 +105,7 @@ namespace EgyptPlayer
             FillCombo(AutoHideCombo, AutoHideSteps, S.AutoHideSeconds);
             SelectByTag(ControlsModeCombo, S.ShowControlsMode);
             TopTitleChk.IsChecked = S.ShowTopTitle;
+            SelectByTag(VisualCombo, S.AudioVisual);
             FillCombo(TitleSizeCombo, TitleSizes, S.TitleFontSize);
             FillCombo(SlideCombo, SlideSteps, S.SlideshowSeconds);
             CaptureFolderBox.Text = S.CaptureDir;
@@ -399,6 +400,7 @@ namespace EgyptPlayer
             if (AutoHideCombo.SelectedItem is int ah) S.AutoHideSeconds = ah;
             S.ShowControlsMode = TagOf(ControlsModeCombo, "Bottom");
             S.ShowTopTitle = TopTitleChk.IsChecked == true;
+            S.AudioVisual = TagOf(VisualCombo, "Spectrum");
             if (TitleSizeCombo.SelectedItem is int ts) S.TitleFontSize = ts;
             if (SlideCombo.SelectedItem is int sl) S.SlideshowSeconds = sl;
             var cf = CaptureFolderBox.Text.Trim();

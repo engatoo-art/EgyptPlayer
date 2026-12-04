@@ -23,6 +23,50 @@ namespace EgyptPlayer.Services
         [DllImport("user32.dll")]
         static extern bool ReleaseCapture();
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO info);
+
+        /// <summary>Full bounds (in WPF units) of the monitor the window is on.</summary>
+        public static Rect? MonitorBounds(Window w)
+        {
+            try
+            {
+                var hwnd = new WindowInteropHelper(w).Handle;
+                if (hwnd == IntPtr.Zero) return null;
+                var mon = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (!GetMonitorInfo(mon, ref mi)) return null;
+                var src = PresentationSource.FromVisual(w);
+                var m = src?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+                var tl = m.Transform(new Point(mi.rcMonitor.Left, mi.rcMonitor.Top));
+                var br = m.Transform(new Point(mi.rcMonitor.Right, mi.rcMonitor.Bottom));
+                return new Rect(tl, br);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Hides a window from the screen for a moment (no flicker while it changes size).</summary>
+        public static void Cloak(Window w, bool on)
+        {
+            try
+            {
+                var hwnd = new WindowInteropHelper(w).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                int v = on ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, 13 /* DWMWA_CLOAK */, ref v, 4);
+            }
+            catch { }
+        }
+
         [DllImport("user32.dll")]
         static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 

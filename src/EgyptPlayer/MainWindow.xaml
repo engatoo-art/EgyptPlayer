@@ -62,18 +62,35 @@
             </Grid>
 
             <!-- ===== Big file name at the top (shown with the controls) ===== -->
-            <Border x:Name="TopBar" VerticalAlignment="Top" IsHitTestVisible="False" Padding="22,12,22,26" Visibility="Collapsed">
+            <Border x:Name="TopBar" VerticalAlignment="Top" Padding="22,12,8,26" Visibility="Collapsed">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#D0000000" Offset="0" />
                         <GradientStop Color="#00000000" Offset="1" />
                     </LinearGradientBrush>
                 </Border.Background>
-                <TextBlock x:Name="TopTitleText" FontSize="24" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis">
-                    <TextBlock.Effect>
-                        <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.8" />
-                    </TextBlock.Effect>
-                </TextBlock>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="TopTitleText" FontSize="24" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis"
+                               IsHitTestVisible="False" VerticalAlignment="Center">
+                        <TextBlock.Effect>
+                            <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.8" />
+                        </TextBlock.Effect>
+                    </TextBlock>
+                    <!-- Minimize / maximize / close — shown in compact mode and full screen -->
+                    <StackPanel x:Name="WinButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,-6,0,0"
+                                FlowDirection="LeftToRight" Visibility="Collapsed" TextElement.Foreground="White">
+                        <Button Style="{StaticResource IconButton}" Foreground="White" Content="&#xE921;" FontSize="12" Width="44" Click="WinMin_Click"
+                                ToolTip="{Binding [WinMinimize], Source={x:Static svc:Loc.Instance}}" />
+                        <Button x:Name="WinMaxBtn" Style="{StaticResource IconButton}" Foreground="White" Content="&#xE922;" FontSize="12" Width="44"
+                                Click="WinMax_Click" />
+                        <Button x:Name="WinCloseBtn" Style="{StaticResource IconButton}" Foreground="White" Content="&#xE8BB;" FontSize="12" Width="44"
+                                Click="WinClose_Click" ToolTip="{Binding [Close], Source={x:Static svc:Loc.Instance}}" />
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <!-- ===== Recording indicator ===== -->
@@ -97,7 +114,7 @@
             </Border>
 
             <!-- ===== "Update available" banner ===== -->
-            <Border x:Name="UpdateBanner" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20" Padding="14,6,6,6" CornerRadius="8"
+            <Border x:Name="UpdateBanner" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="20,74,20,20" Padding="14,6,6,6" CornerRadius="8"
                     Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" Visibility="Collapsed">
                 <StackPanel Orientation="Horizontal" FlowDirection="{Binding FlowDirection, Source={x:Static svc:Loc.Instance}}">
                     <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
