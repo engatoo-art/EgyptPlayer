@@ -56,6 +56,14 @@ namespace EgyptPlayer
         VLCState _lastState = VLCState.NothingSpecial;
         int _tick, _consecutiveErrors, _volume = 80;
         bool _startFullscreen, _maybeDrag;
+        DateTime _lastActivity = DateTime.Now, _lastOverPlaylist = DateTime.Now;
+        // pictures / slideshow
+        bool _imageMode, _slidePaused;
+        readonly DispatcherTimer _slideTimer;
+        // clip recording
+        bool _recording;
+        long _recStart, _recLast;
+        string _recPath;
         Point _dragStart;
         UpdateInfo _pendingUpdate;
         bool _muted;
@@ -89,6 +97,17 @@ namespace EgyptPlayer
             _osdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
             _osdTimer.Tick += (s, e) => { _osdTimer.Stop(); Fade(Osd, 0, 350); };
 
+            _slideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _slideTimer.Tick += (s, e) =>
+            {
+                _slideTimer.Stop();
+                if (!_imageMode) return;
+                if (S.RepeatMode == "One") { RestartSlideshow(); return; }
+                int next = GetNextIndex(true);
+                if (next >= 0) PlayIndex(next);
+                else RefreshVisualState();
+            };
+
             _externalTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             _externalTimer.Tick += (s, e) =>
             {
@@ -103,7 +122,11 @@ namespace EgyptPlayer
             Closing += OnClosing;
             SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
             StateChanged += (s, e) => { if (WindowState != WindowState.Minimized && !_isFullscreen) _lastNonMinState = WindowState; };
-            ControlBar.SizeChanged += (s, e) => PlaylistPanel.Margin = new Thickness(0, 0, 0, ControlBar.ActualHeight);
+            ControlBar.SizeChanged += (s, e) =>
+            {
+                PlaylistPanel.Margin = new Thickness(0, 0, 0, ControlBar.ActualHeight);
+                CapturesPanel.Margin = new Thickness(16, 0, 16, ControlBar.ActualHeight + 16);
+            };
             // The Slider marks click-to-point mouse events as handled, so listen to handled events too
             SeekBar.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(Seek_PreviewDown), true);
             SeekBar.AddHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(Seek_PreviewUp), true);
@@ -191,7 +214,7 @@ namespace EgyptPlayer
                 int first = Playlist.Count;
                 foreach (var it in items) Playlist.Add(MakeItem(it));
                 Renumber();
-                if (!IsActive(_mp.State) && !_opening) PlayIndex(first);
+                if (!IsActiveState(_mp.State) && !_opening) PlayIndex(first);
                 return;
             }
 
@@ -202,7 +225,9 @@ namespace EgyptPlayer
             {
                 try
                 {
-                    var siblings = MediaFormats.EnumerateFolder(Path.GetDirectoryName(start), false);
+                    // a picture opens the album of pictures; a video/song opens the other videos/songs
+                    Func<string, bool> sameKind = MediaFormats.IsImage(start) ? (Func<string, bool>)MediaFormats.IsImage : MediaFormats.IsMedia;
+                    var siblings = MediaFormats.EnumerateFolder(Path.GetDirectoryName(start), false, sameKind);
                     if (siblings.Any(x => string.Equals(x, start, StringComparison.OrdinalIgnoreCase))) list = siblings;
                 }
                 catch (Exception ex) { AppPaths.Log(ex); }
@@ -243,12 +268,13 @@ namespace EgyptPlayer
         //  Playback
         // =====================================================================
 
-        static bool IsActive(VLCState st) =>
+        static bool IsActiveState(VLCState st) =>
             st == VLCState.Playing || st == VLCState.Paused || st == VLCState.Opening || st == VLCState.Buffering;
 
         void PlayIndex(int index, bool recordHistory = true)
         {
             if (index < 0 || index >= Playlist.Count) return;
+            if (_recording) FinishRecording();
             SaveCurrentResume();
 
             if (_current != null)
@@ -263,6 +289,8 @@ namespace EgyptPlayer
             PlaylistList.ScrollIntoView(_current);
 
             var path = _current.FullPath;
+            if (MediaFormats.IsImage(path)) { ShowImage(path); return; }
+            ExitImageMode();
             var old = _media;
             try
             {
@@ -300,12 +328,14 @@ namespace EgyptPlayer
             TitleText.Text = _current.Name;
             Title = _current.Name + "  —  Egypt.Player";
             SeekBar.Value = 0;
-            ShowOsd(resume > 0 ? Loc.F("ResumedFrom", Fmt(resume, resumeLen >= 3600000)) : _current.Name);
+            if (resume > 0) ShowOsd(Loc.F("ResumedFrom", Fmt(resume, resumeLen >= 3600000)));
+            _lastActivity = DateTime.Now.AddSeconds(2);   // show the name for a moment
             RefreshVisualState();
         }
 
         void OnEndReached()
         {
+            if (_recording) FinishRecording();
             if (_current != null)
             {
                 ResumeStore.Remove(_current.FullPath);
@@ -355,6 +385,14 @@ namespace EgyptPlayer
 
         void PlayPause()
         {
+            if (_imageMode)
+            {
+                _slidePaused = !_slidePaused;
+                RestartSlideshow();
+                ShowOsd(_slidePaused ? "❚❚  " + Loc.L("SlidePaused") : "▶  " + Loc.L("SlidePlaying"));
+                RefreshVisualState();
+                return;
+            }
             var st = _mp.State;
             if (st == VLCState.Playing) { _mp.SetPause(true); ShowOsd("❚❚  " + Loc.L("Pause")); }
             else if (st == VLCState.Paused) { _mp.SetPause(false); ShowOsd("▶  " + Loc.L("Play")); }
@@ -366,6 +404,8 @@ namespace EgyptPlayer
 
         void StopPlayback()
         {
+            if (_recording) FinishRecording();
+            if (_imageMode) { ExitImageMode(); RefreshVisualState(); return; }
             SaveCurrentResume();
             ResumeStore.Save();
             _opening = false;
@@ -520,9 +560,15 @@ namespace EgyptPlayer
         {
             try
             {
+                if (_imageMode)
+                {
+                    if (a == PlayerAction.SeekForward || a == PlayerAction.SeekForwardLong) { NextFile(); return; }
+                    if (a == PlayerAction.SeekBackward || a == PlayerAction.SeekBackwardLong) { PreviousFile(); return; }
+                }
                 switch (a)
                 {
                     case PlayerAction.None: return;
+                    case PlayerAction.RecordClip: ToggleRecord(); break;
                     case PlayerAction.PlayPause: PlayPause(); break;
                     case PlayerAction.Stop: StopPlayback(); break;
                     case PlayerAction.Next: NextFile(); break;
@@ -586,7 +632,7 @@ namespace EgyptPlayer
             var d = src as DependencyObject;
             while (d != null)
             {
-                if (d == ControlBar || d == PlaylistPanel || d == UpdateBanner || d is ButtonBase || d is Slider || d is ScrollBar) return true;
+                if (d == ControlBar || d == PlaylistPanel || d == UpdateBanner || d == CapturesPanel || d is ButtonBase || d is Slider || d is ScrollBar) return true;
                 if (d == OverlayRoot) return false;
                 d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             }
@@ -674,7 +720,17 @@ namespace EgyptPlayer
             if (Math.Abs(p.X - _lastMousePos.X) < 1 && Math.Abs(p.Y - _lastMousePos.Y) < 1) return;
             _lastMousePos = p;
             _lastMouseMove = DateTime.Now;
-            if (!_controlsVisible) ShowControls();
+            if (OverlayRoot.Cursor != null) OverlayRoot.Cursor = null;
+
+            // Controls (and the big title) appear when the mouse comes near them,
+            // or on any movement if the user chose that in Settings
+            double h = OverlayRoot.ActualHeight;
+            bool nearControls = p.Y >= h - ControlBar.ActualHeight - 70 || p.Y <= 90;
+            if (S.ShowControlsMode == "AnyMove" || nearControls)
+            {
+                _lastActivity = DateTime.Now;
+                if (!_controlsVisible) ShowControls();
+            }
 
             // Mouse reaches the right edge → show the playlist
             if (!_playlistVisible && p.X >= OverlayRoot.ActualWidth - 16 && p.Y < OverlayRoot.ActualHeight - ControlBar.ActualHeight)
@@ -735,28 +791,42 @@ namespace EgyptPlayer
             if (_tick % 20 == 0) SaveCurrentResume();     // every 5 s
             if (_tick % 120 == 0) ResumeStore.Save();     // every 30 s
 
-            // Auto-hide controls + cursor while a video plays
-            bool idle = (DateTime.Now - _lastMouseMove).TotalSeconds > S.AutoHideSeconds;
-            bool overUi = ControlBar.IsMouseOver || (_playlistVisible && PlaylistPanel.IsMouseOver) || _menuOpen || _userSeeking || _dialogOpen;
-            bool playingVideo = st == VLCState.Playing && _hasVideo;
-            if (playingVideo && idle && !overUi) { if (_controlsVisible) HideControls(); }
-            else if (!_controlsVisible) ShowControls();
+            // ----- Auto-hide: controls + title disappear shortly after the mouse leaves them -----
+            var now = DateTime.Now;
+            bool overUi = ControlBar.IsMouseOver || (_playlistVisible && PlaylistPanel.IsMouseOver) || CapturesPanel.IsMouseOver
+                          || UpdateBanner.IsMouseOver || _menuOpen || _userSeeking || _dialogOpen;
+            if (overUi) _lastActivity = now;
+            bool contentShowing = (st == VLCState.Playing && _hasVideo) || (_imageMode && !_slidePaused);
+            bool wantControls = !contentShowing || (now - _lastActivity).TotalSeconds < S.AutoHideSeconds;
+            if (wantControls && !_controlsVisible) ShowControls();
+            else if (!wantControls && _controlsVisible) HideControls();
 
-            // Auto-hide the playlist when it was opened by touching the right edge
-            if (_playlistVisible && _playlistByHover && !S.PlaylistPinned && !PlaylistPanel.IsMouseOver && !_menuOpen && !_dialogOpen)
+            bool hideCursor = contentShowing && !overUi && (now - _lastMouseMove).TotalSeconds > Math.Max(1.5, S.AutoHideSeconds);
+            var cursor = hideCursor ? Cursors.None : null;
+            if (OverlayRoot.Cursor != cursor) OverlayRoot.Cursor = cursor;
+
+            // The playlist opened from the right edge closes shortly after the mouse leaves it
+            if (_playlistVisible && PlaylistPanel.IsMouseOver) _lastOverPlaylist = now;
+            if (_playlistVisible && _playlistByHover && !S.PlaylistPinned && !PlaylistPanel.IsMouseOver && !_menuOpen && !_dialogOpen
+                && (now - _lastOverPlaylist).TotalSeconds > Math.Max(1, S.AutoHideSeconds))
+                HidePlaylist();
+
+            // Recording timer
+            if (_recording)
             {
-                if (_lastMousePos.X < OverlayRoot.ActualWidth - PlaylistPanel.ActualWidth - 30 || (idle && playingVideo))
-                    HidePlaylist();
+                if (st == VLCState.Playing || st == VLCState.Paused) _recLast = Math.Max(0, t);
+                RecTimeText.Text = "REC " + Fmt(Math.Max(0, _recLast - _recStart), false);
             }
         }
 
         void RefreshVisualState()
         {
             var st = _mp.State;
-            bool active = IsActive(st) || _opening;
+            bool active = IsActiveState(st) || _opening || _imageMode;
             WelcomePanel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-            AudioPanel.Visibility = active && !_hasVideo ? Visibility.Visible : Visibility.Collapsed;
-            bool playing = st == VLCState.Playing;
+            AudioPanel.Visibility = active && !_hasVideo && !_imageMode ? Visibility.Visible : Visibility.Collapsed;
+            bool playing = _imageMode ? !_slidePaused : st == VLCState.Playing;
+            UpdateTopBar(active);
             PlayPauseButton.Content = playing ? GPause : GPlay;
             PlayPauseButton.ToolTip = Loc.L(playing ? "Pause" : "Play");
             if (!active)
@@ -827,17 +897,17 @@ namespace EgyptPlayer
         void HideControls()
         {
             _controlsVisible = false;
-            Fade(ControlBar, 0, 300);
+            Fade(ControlBar, 0, 250);
+            Fade(TopBar, 0, 250);
             ControlBar.IsHitTestVisible = false;
-            if (_hasVideo) OverlayRoot.Cursor = Cursors.None;
         }
 
         void ShowControls()
         {
             _controlsVisible = true;
-            Fade(ControlBar, 1, 150);
+            Fade(ControlBar, 1, 120);
+            Fade(TopBar, 1, 120);
             ControlBar.IsHitTestVisible = true;
-            OverlayRoot.Cursor = null;
         }
 
         void RefreshTexts()
@@ -967,13 +1037,14 @@ namespace EgyptPlayer
 
         void TakeScreenshot()
         {
-            if (!_hasVideo || _current == null || !IsActive(_mp.State)) return;
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player");
-            Directory.CreateDirectory(dir);
+            if (_imageMode || !_hasVideo || _current == null || !IsActiveState(_mp.State)) return;
+            var dir = S.CaptureDir;
             var name = Path.GetFileNameWithoutExtension(_current.Name);
             foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-            var file = Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}.png");
-            if (_mp.TakeSnapshot(0, file, 0, 0)) ShowOsd(Loc.L("ScreenshotSaved"));
+            var at = Fmt(Math.Max(0, _mp.Time), true).Replace(':', '.');
+            var file = Path.Combine(dir, $"{name} [{at}] {DateTime.Now:HHmmss}.png");
+            if (_mp.TakeSnapshot(0, file, 0, 0))
+                new CaptureCard(CapturesPanel, this, true, Path.GetFileName(file)).SetDone(file, Loc.L("ScreenshotSaved"));
         }
 
         MenuItem MI(string header, PlayerAction a)
@@ -991,7 +1062,7 @@ namespace EgyptPlayer
                 PlacementTarget = OverlayRoot,
                 Placement = PlacementMode.MousePoint,
             };
-            bool active = IsActive(_mp.State);
+            bool active = IsActiveState(_mp.State);
 
             m.Items.Add(MI(Loc.L("OpenFile"), PlayerAction.OpenFile));
             m.Items.Add(MI(Loc.L("OpenFolder"), PlayerAction.OpenFolder));
@@ -1088,8 +1159,11 @@ namespace EgyptPlayer
             }
             m.Items.Add(onTop);
             var shot = MI(Loc.L("Screenshot"), PlayerAction.Screenshot);
-            shot.IsEnabled = active && _hasVideo;
+            shot.IsEnabled = active && _hasVideo && !_imageMode;
             m.Items.Add(shot);
+            var rec = MI(Loc.L(_recording ? "RecStop" : "RecordTip"), PlayerAction.RecordClip);
+            rec.IsEnabled = (active && _hasVideo && !_imageMode) || _recording;
+            m.Items.Add(rec);
             m.Items.Add(new Separator());
             m.Items.Add(MI(Loc.L("Settings"), PlayerAction.Settings));
             m.Items.Add(MI(Loc.L("Exit"), PlayerAction.Exit));
@@ -1097,6 +1171,142 @@ namespace EgyptPlayer
             m.Opened += (s, e) => _menuOpen = true;
             m.Closed += (s, e) => _menuOpen = false;
             m.IsOpen = true;
+        }
+
+        // =====================================================================
+        //  Big title at the top
+        // =====================================================================
+
+        void UpdateTopBar(bool active)
+        {
+            bool show = S.ShowTopTitle && active && _current != null;
+            TopBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (!show) return;
+            TopTitleText.FontSize = S.TitleFontSize;
+            TopTitleText.Text = MediaFormats.IsUrl(_current.FullPath) ? _current.Name : Path.GetFileNameWithoutExtension(_current.Name);
+        }
+
+        // =====================================================================
+        //  Pictures & slideshow
+        // =====================================================================
+
+        void ShowImage(string path)
+        {
+            if (IsActiveState(_mp.State) || _opening) { _opening = false; _mp.Stop(); }
+            _imageMode = true;
+            _hasVideo = true;
+            ImagePanel.Visibility = Visibility.Visible;
+            try { ImageView.Source = LoadImage(path); }
+            catch (Exception ex)
+            {
+                AppPaths.Log(ex);
+                ImageView.Source = null;
+                ShowOsd(Loc.F("PlayError", _current.Name), true);
+            }
+            TitleText.Text = _current.Name;
+            Title = _current.Name + "  —  Egypt.Player";
+            SeekBar.Value = 0;
+            TimeText.Text = $"{_currentIndex + 1} / {Playlist.Count}";
+            _lastActivity = DateTime.Now.AddSeconds(2);
+            RestartSlideshow();
+            RefreshVisualState();
+        }
+
+        void ExitImageMode()
+        {
+            if (!_imageMode) return;
+            _imageMode = false;
+            _slideTimer.Stop();
+            ImagePanel.Visibility = Visibility.Collapsed;
+            ImageView.Source = null;
+        }
+
+        void RestartSlideshow()
+        {
+            _slideTimer.Stop();
+            if (!_imageMode || _slidePaused || Playlist.Count < 2) return;
+            _slideTimer.Interval = TimeSpan.FromSeconds(S.SlideshowSeconds);
+            _slideTimer.Start();
+        }
+
+        /// <summary>Loads a photo, limits huge ones to 4K and turns phone photos the right way up.</summary>
+        static BitmapSource LoadImage(string path)
+        {
+            int rotate = 0, pixelWidth = 0;
+            try
+            {
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                var dec = BitmapDecoder.Create(fs, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                var f = dec.Frames[0];
+                pixelWidth = f.PixelWidth;
+                if (f.Metadata is BitmapMetadata md && md.GetQuery("System.Photo.Orientation") is ushort o)
+                    rotate = o == 3 ? 180 : o == 6 ? 90 : o == 8 ? 270 : 0;
+            }
+            catch { /* no metadata – fine */ }
+
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(path);
+            if (pixelWidth > 3840) bmp.DecodePixelWidth = 3840;
+            bmp.EndInit();
+            bmp.Freeze();
+            if (rotate == 0) return bmp;
+            var tb = new TransformedBitmap(bmp, new RotateTransform(rotate));
+            tb.Freeze();
+            return tb;
+        }
+
+        // =====================================================================
+        //  Recording a clip
+        // =====================================================================
+
+        void ToggleRecord()
+        {
+            if (_recording) { FinishRecording(); return; }
+            if (_imageMode || _current == null || !_hasVideo || !IsActiveState(_mp.State) || !_mp.IsSeekable)
+            {
+                ShowOsd(Loc.L("RecNotAvailable"), true);
+                return;
+            }
+            _recording = true;
+            _recPath = _current.FullPath;
+            _recStart = Math.Max(0, _mp.Time);
+            _recLast = _recStart;
+            RecTimeText.Text = "REC 00:00";
+            RecBadge.Visibility = Visibility.Visible;
+            RecBtn.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x3B, 0x30));
+            ShowOsd(Loc.L("RecStarted"), true);
+        }
+
+        void FinishRecording()
+        {
+            if (!_recording) return;
+            _recording = false;
+            RecBadge.Visibility = Visibility.Collapsed;
+            RecBtn.ClearValue(ForegroundProperty);
+            long a = _recStart, b = _recLast;
+            if (_current != null && _current.FullPath == _recPath && IsActiveState(_mp.State)) b = Math.Max(b, _mp.Time);
+            if (b < a) (a, b) = (b, a);
+            if (b - a < 1000) { ShowOsd(Loc.L("RecTooShort"), true); return; }
+            _ = SaveClipAsync(_recPath, a, b);
+        }
+
+        async Task SaveClipAsync(string source, long a, long b)
+        {
+            var card = new CaptureCard(CapturesPanel, this, false, Loc.L("RecSaving"));
+            bool h = b >= 3600000;
+            card.SetWorking(Fmt(a, h) + "  →  " + Fmt(b, h));
+            try
+            {
+                var file = await ClipRecorder.SaveAsync(_libVLC, source, a, b, S.CaptureDir);
+                card.SetDone(file, Loc.F("RecSaved", Fmt(b - a, false)));
+            }
+            catch (Exception ex)
+            {
+                AppPaths.Log(ex);
+                card.SetError(Loc.F("RecFailed", ex.Message));
+            }
         }
 
         // =====================================================================
@@ -1128,7 +1338,7 @@ namespace EgyptPlayer
             try { ok = w.ShowDialog(); } finally { _dialogOpen = false; }
             if (ok == true && !string.IsNullOrEmpty(w.DownloadedPath))
             {
-                if (!IsActive(_mp.State)) PlayIndex(_currentIndex, false);
+                if (!IsActiveState(_mp.State)) PlayIndex(_currentIndex, false);
                 _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(w.DownloadedPath).AbsoluteUri, true);
                 ShowOsd(Loc.L("SubLoaded"));
             }
@@ -1229,6 +1439,8 @@ namespace EgyptPlayer
             Set(TitleText, !hidden.Contains("Title") && !narrow);
             Set(OpenBtn, !hidden.Contains("OpenFile"));
             Set(SubBtn, !hidden.Contains("Subtitles"));
+            Set(ShotBtn, !hidden.Contains("Screenshot") && !tiny);
+            Set(RecBtn, !hidden.Contains("Record") && !tiny);
             Set(PlaylistBtn, !hidden.Contains("Playlist"));
             Set(SettingsBtn, !hidden.Contains("Settings"));
             Set(FullscreenButton, !hidden.Contains("Fullscreen"));
@@ -1280,6 +1492,8 @@ namespace EgyptPlayer
         void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
         void PlaylistToggle_Click(object sender, RoutedEventArgs e) => TogglePlaylist();
         void SubSearch_Click(object sender, RoutedEventArgs e) => OpenSubtitleSearch();
+        void Screenshot_Click(object sender, RoutedEventArgs e) => TakeScreenshot();
+        void Record_Click(object sender, RoutedEventArgs e) => ToggleRecord();
         void AddFiles_Click(object sender, RoutedEventArgs e) => ShowOpenFileDialog(true);
         void AddFolder_Click(object sender, RoutedEventArgs e) => ShowOpenFolderDialog(true);
         void RemoveSelected_Click(object sender, RoutedEventArgs e) => RemoveSelected();

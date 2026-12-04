@@ -63,8 +63,11 @@ namespace EgyptPlayer
         static readonly int[] LongSeekSteps = { 20, 30, 60, 90, 120, 300, 600 };
         static readonly int[] VolumeSteps = { 1, 2, 5, 10 };
         static readonly int[] AutoHideSteps = { 1, 2, 3, 4, 5, 8, 10, 15 };
+        static readonly int[] TitleSizes = { 16, 18, 20, 24, 28, 32, 36, 44, 52 };
+        static readonly int[] SlideSteps = { 1, 2, 3, 4, 5, 8, 10, 15, 20, 30, 60 };
         static readonly string[] BarButtons =
-            { "Previous", "Stop", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles", "Playlist", "Settings", "Fullscreen" };
+            { "Previous", "Stop", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles",
+              "Screenshot", "Record", "Playlist", "Settings", "Fullscreen" };
         readonly Dictionary<string, CheckBox> _buttonChecks = new Dictionary<string, CheckBox>();
 
         /// <summary>True when an update installer was started from the About page.</summary>
@@ -100,6 +103,11 @@ namespace EgyptPlayer
             DragChk.IsChecked = S.DragToMove;
             OsdChk.IsChecked = S.ShowOsd;
             FillCombo(AutoHideCombo, AutoHideSteps, S.AutoHideSeconds);
+            SelectByTag(ControlsModeCombo, S.ShowControlsMode);
+            TopTitleChk.IsChecked = S.ShowTopTitle;
+            FillCombo(TitleSizeCombo, TitleSizes, S.TitleFontSize);
+            FillCombo(SlideCombo, SlideSteps, S.SlideshowSeconds);
+            CaptureFolderBox.Text = S.CaptureDir;
             foreach (var key in BarButtons)
             {
                 var cb = new CheckBox { Content = Loc.L("Btn_" + key), Width = 230, IsChecked = !S.HiddenButtons.Contains(key) };
@@ -389,6 +397,13 @@ namespace EgyptPlayer
             S.DragToMove = DragChk.IsChecked == true;
             S.ShowOsd = OsdChk.IsChecked == true;
             if (AutoHideCombo.SelectedItem is int ah) S.AutoHideSeconds = ah;
+            S.ShowControlsMode = TagOf(ControlsModeCombo, "Bottom");
+            S.ShowTopTitle = TopTitleChk.IsChecked == true;
+            if (TitleSizeCombo.SelectedItem is int ts) S.TitleFontSize = ts;
+            if (SlideCombo.SelectedItem is int sl) S.SlideshowSeconds = sl;
+            var cf = CaptureFolderBox.Text.Trim();
+            var defaultCapture = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player");
+            S.CaptureFolder = string.Equals(cf, defaultCapture, StringComparison.OrdinalIgnoreCase) ? "" : cf;
             S.HiddenButtons = _buttonChecks.Where(kv => kv.Value.IsChecked != true).Select(kv => kv.Key).ToList();
             S.AutoCheckUpdates = AutoUpdateChk.IsChecked == true;
 
@@ -419,6 +434,12 @@ namespace EgyptPlayer
         }
 
         static string TagOf(ComboBox cb, string fallback) => (cb.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
+
+        void BrowseCapture_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = Loc.L("CaptureFolder"), InitialDirectory = CaptureFolderBox.Text };
+            if (dlg.ShowDialog(this) == true) CaptureFolderBox.Text = dlg.FolderName;
+        }
 
         void StartupCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

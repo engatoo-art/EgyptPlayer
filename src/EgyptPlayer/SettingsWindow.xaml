@@ -122,6 +122,16 @@
                         </StackPanel>
                     </WrapPanel>
 
+                    <TextBlock Text="{Binding [PicturesCaptures], Source={x:Static svc:Loc.Instance}}" FontSize="18" FontWeight="SemiBold" Margin="0,8,0,10" />
+                    <TextBlock Text="{Binding [SlideshowSeconds], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <ComboBox x:Name="SlideCombo" Width="170" HorizontalAlignment="Left" Margin="0,0,0,14" />
+                    <TextBlock Text="{Binding [CaptureFolder], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,20">
+                        <TextBox x:Name="CaptureFolderBox" Width="380" FlowDirection="LeftToRight" />
+                        <Button Style="{StaticResource TextButton}" Margin="10,0,0,0" Click="BrowseCapture_Click"
+                                Content="{Binding [Browse], Source={x:Static svc:Loc.Instance}}" />
+                    </StackPanel>
+
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
                         <Button Style="{StaticResource TextButton}" Click="ClearHistory_Click"
                                 Content="{Binding [ClearHistory], Source={x:Static svc:Loc.Instance}}" />
@@ -158,8 +168,20 @@
                     <CheckBox x:Name="DragChk" Content="{Binding [DragToMove], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="OsdChk" Content="{Binding [ShowOsd], Source={x:Static svc:Loc.Instance}}" Margin="0,6,0,16" />
 
+                    <TextBlock Text="{Binding [ShowControlsWhen], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <ComboBox x:Name="ControlsModeCombo" Width="380" HorizontalAlignment="Left" Margin="0,0,0,14">
+                        <ComboBoxItem Tag="Bottom" Content="{Binding [Ctl_Bottom], Source={x:Static svc:Loc.Instance}}" />
+                        <ComboBoxItem Tag="AnyMove" Content="{Binding [Ctl_AnyMove], Source={x:Static svc:Loc.Instance}}" />
+                    </ComboBox>
+
                     <TextBlock Text="{Binding [AutoHide], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
-                    <ComboBox x:Name="AutoHideCombo" Width="170" HorizontalAlignment="Left" Margin="0,0,0,20" />
+                    <ComboBox x:Name="AutoHideCombo" Width="170" HorizontalAlignment="Left" Margin="0,0,0,16" />
+
+                    <CheckBox x:Name="TopTitleChk" Content="{Binding [ShowTopTitle], Source={x:Static svc:Loc.Instance}}" />
+                    <StackPanel Orientation="Horizontal" Margin="30,4,0,20">
+                        <TextBlock Text="{Binding [TitleSize], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <ComboBox x:Name="TitleSizeCombo" Width="110" />
+                    </StackPanel>
 
                     <TextBlock Text="{Binding [ControlButtons], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                     <WrapPanel x:Name="ButtonsPanel" />
