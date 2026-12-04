@@ -57,6 +57,11 @@ namespace EgyptPlayer
         int _tick, _consecutiveErrors, _volume = 80;
         bool _startFullscreen, _maybeDrag;
         DateTime _lastActivity = DateTime.Now, _lastOverPlaylist = DateTime.Now;
+        DateTime? _edgeSince;                       // mouse resting on the right edge since…
+        DateTime _lastFullscreenToggle = DateTime.MinValue;
+        int _lastKeyTimestamp = -1, _lastMouseTimestamp = -1;
+        MouseButton _lastMouseButton = MouseButton.XButton2;
+        Key _lastKey = Key.None;
         // pictures / slideshow
         bool _imageMode, _slidePaused;
         readonly DispatcherTimer _slideTimer;
@@ -522,8 +527,18 @@ namespace EgyptPlayer
 
         void ToggleFullscreen()
         {
+            // Ignore a second request in the same moment (e.g. Enter + double-click, or a doubled key event)
+            if ((DateTime.Now - _lastFullscreenToggle).TotalMilliseconds < 600) return;
+            _lastFullscreenToggle = DateTime.Now;
             if (_isFullscreen) ExitFullscreen(); else EnterFullscreen();
         }
+
+        static bool IsToggleAction(PlayerAction a) =>
+            a == PlayerAction.ToggleFullscreen || a == PlayerAction.PlayPause || a == PlayerAction.Mute ||
+            a == PlayerAction.TogglePlaylist || a == PlayerAction.RecordClip || a == PlayerAction.Screenshot ||
+            a == PlayerAction.ToggleOnTop || a == PlayerAction.Stop || a == PlayerAction.ExitFullscreen ||
+            a == PlayerAction.OpenFile || a == PlayerAction.OpenFolder || a == PlayerAction.Settings ||
+            a == PlayerAction.SearchSubtitles || a == PlayerAction.ContextMenu || a == PlayerAction.Exit;
 
         void EnterFullscreen()
         {
@@ -607,6 +622,11 @@ namespace EgyptPlayer
             if (Gesture.IsModifier(key)) return;
             var mods = Keyboard.Modifiers;
 
+            // The same key press can reach us twice (main window + video overlay window): act only once.
+            if (key == _lastKey && e.Timestamp == _lastKeyTimestamp) { e.Handled = true; return; }
+            _lastKey = key;
+            _lastKeyTimestamp = e.Timestamp;
+
             if (key == Key.F4 && mods == ModifierKeys.Alt) { e.Handled = true; Close(); return; }
 
             if (PlaylistList.IsKeyboardFocusWithin && mods == ModifierKeys.None)
@@ -623,6 +643,8 @@ namespace EgyptPlayer
             if (InputMap.TryGetKey(Gesture.Format(key, mods), out var action))
             {
                 e.Handled = true;
+                // Holding a key down must not flip on/off commands again and again
+                if (e.IsRepeat && IsToggleAction(action)) return;
                 Execute(action);
             }
         }
@@ -653,6 +675,10 @@ namespace EgyptPlayer
         void Overlay_MouseDown(object sender, MouseButtonEventArgs e)
         {
             if (IsOnUi(e.OriginalSource)) return;
+            // The same click can arrive twice (video overlay window + main window): act only once
+            if (e.ChangedButton == _lastMouseButton && e.Timestamp == _lastMouseTimestamp) { e.Handled = true; return; }
+            _lastMouseButton = e.ChangedButton;
+            _lastMouseTimestamp = e.Timestamp;
             switch (e.ChangedButton)
             {
                 case MouseButton.Left:
@@ -732,9 +758,17 @@ namespace EgyptPlayer
                 if (!_controlsVisible) ShowControls();
             }
 
-            // Mouse reaches the right edge → show the playlist
-            if (!_playlistVisible && p.X >= OverlayRoot.ActualWidth - 16 && p.Y < OverlayRoot.ActualHeight - ControlBar.ActualHeight)
-                ShowPlaylist(true);
+            // Mouse rests on the right edge (middle part only, so the window's close/minimize
+            // buttons and the corners stay easy to reach) → show the playlist
+            if (!_playlistVisible && IsOnRightEdge(p)) _edgeSince ??= DateTime.Now;
+            else _edgeSince = null;
+        }
+
+        bool IsOnRightEdge(Point p)
+        {
+            double w = OverlayRoot.ActualWidth, h = OverlayRoot.ActualHeight;
+            double top = 130, bottom = h - ControlBar.ActualHeight - 30;
+            return p.X >= w - 14 && p.Y > top && p.Y < bottom;
         }
 
         // =====================================================================
@@ -804,6 +838,13 @@ namespace EgyptPlayer
             bool hideCursor = contentShowing && !overUi && (now - _lastMouseMove).TotalSeconds > Math.Max(1.5, S.AutoHideSeconds);
             var cursor = hideCursor ? Cursors.None : null;
             if (OverlayRoot.Cursor != cursor) OverlayRoot.Cursor = cursor;
+
+            // Open the playlist when the mouse has rested on the right edge for a moment
+            if (_edgeSince.HasValue && !_playlistVisible && !_dialogOpen && !_menuOpen)
+            {
+                if (!IsOnRightEdge(_lastMousePos) || !OverlayRoot.IsMouseOver) _edgeSince = null;
+                else if ((now - _edgeSince.Value).TotalMilliseconds >= 350) { _edgeSince = null; ShowPlaylist(true); }
+            }
 
             // The playlist opened from the right edge closes shortly after the mouse leaves it
             if (_playlistVisible && PlaylistPanel.IsMouseOver) _lastOverPlaylist = now;
