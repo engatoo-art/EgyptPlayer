@@ -1,0 +1,16 @@
+<Window x:Class="EgyptPlayer.LanguageWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Egypt.Player" Width="460" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Icon="/Assets/EgyptPlayer.ico"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}" FontFamily="Segoe UI">
+    <StackPanel Margin="30,26,30,30">
+        <Image Source="/Assets/logo.png" Width="84" Height="84" />
+        <TextBlock Text="Egypt.Player" FontSize="26" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,4" />
+        <TextBlock Text="اختر لغة البرنامج  •  Choose language  •  Choisissez la langue" FontSize="13"
+                   Foreground="{DynamicResource SubTextBrush}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,20" />
+        <Button Style="{StaticResource AccentButton}" Tag="ar" Click="Lang_Click" Margin="0,0,0,10" Padding="16,12" FontSize="16" Content="العربية" />
+        <Button Style="{StaticResource TextButton}" Tag="en" Click="Lang_Click" Margin="0,0,0,10" Padding="16,12" FontSize="16" Content="English" />
+        <Button Style="{StaticResource TextButton}" Tag="fr" Click="Lang_Click" Padding="16,12" FontSize="16" Content="Français" />
+    </StackPanel>
+</Window>

@@ -1,0 +1,1413 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using EgyptPlayer.Services;
+using LibVLCSharp.Shared;
+using VlcPlayer = LibVLCSharp.Shared.MediaPlayer;
+using VlcMedia = LibVLCSharp.Shared.Media;
+
+namespace EgyptPlayer
+{
+    public partial class MainWindow : Window
+    {
+        // Segoe Fluent / MDL2 glyphs
+        const string GPlay = "", GPause = "", GFull = "", GUnfull = "",
+                     GMute = "", GVol0 = "", GVol1 = "", GVol2 = "", GVol3 = "",
+                     GRepeatAll = "", GRepeatOne = "";
+
+        static readonly double[] Rates = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4 };
+        static AppSettings S => App.Settings;
+
+        readonly LibVLC _libVLC;
+        readonly VlcPlayer _mp;
+        VlcMedia _media;
+
+        public ObservableCollection<PlaylistItem> Playlist { get; } = new ObservableCollection<PlaylistItem>();
+        PlaylistItem _current;
+        int _currentIndex = -1;
+
+        readonly DispatcherTimer _uiTimer, _clickTimer, _osdTimer, _externalTimer;
+        readonly List<string> _externalQueue = new List<string>();
+        readonly Random _rng = new Random();
+        readonly Stack<int> _history = new Stack<int>();
+        readonly HashSet<int> _shufflePlayed = new HashSet<int>();
+        readonly string[] _startupArgs;
+
+        bool _userSeeking, _isFullscreen, _hasVideo = true, _videoChecked, _controlsVisible = true;
+        bool _playlistVisible, _playlistByHover, _menuOpen, _dialogOpen, _showRemaining, _opening, _updatingVolume;
+        WindowState _prevState = WindowState.Normal, _lastNonMinState = WindowState.Normal;
+        WindowStyle _prevStyle = WindowStyle.SingleBorderWindow;
+        ResizeMode _prevResize = ResizeMode.CanResize;
+        DateTime _lastMouseMove = DateTime.Now, _playStarted = DateTime.MinValue, _lastScrub = DateTime.MinValue;
+        Point _lastMousePos;
+        VLCState _lastState = VLCState.NothingSpecial;
+        int _tick, _consecutiveErrors, _volume = 80;
+        bool _startFullscreen, _maybeDrag;
+        Point _dragStart;
+        UpdateInfo _pendingUpdate;
+        bool _muted;
+
+        public MainWindow(string[] args)
+        {
+            InitializeComponent();
+            _startupArgs = args ?? Array.Empty<string>();
+            PlaylistList.ItemsSource = Playlist;
+            _showRemaining = S.ShowRemaining;
+            _volume = S.RememberVolume ? S.Volume : 80;
+            _muted = S.RememberVolume && S.Muted;
+
+            var opts = new List<string>
+            {
+                "--no-video-title-show",   // no file name drawn over the video
+                "--no-snapshot-preview",
+                S.HardwareDecoding ? "--avcodec-hw=any" : "--avcodec-hw=none",
+            };
+            _libVLC = new LibVLC(opts.ToArray());
+            _mp = new VlcPlayer(_libVLC) { EnableKeyInput = false, EnableMouseInput = false };
+            _mp.EndReached += (s, e) => Dispatcher.BeginInvoke(new Action(OnEndReached));
+            _mp.EncounteredError += (s, e) => Dispatcher.BeginInvoke(new Action(OnPlayError));
+
+            _uiTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+            _uiTimer.Tick += UiTick;
+
+            _clickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(200, NativeMethods.GetDoubleClickTime())) };
+            _clickTimer.Tick += (s, e) => { _clickTimer.Stop(); Execute(InputMap.Mouse(MouseTrigger.LeftClick)); };
+
+            _osdTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
+            _osdTimer.Tick += (s, e) => { _osdTimer.Stop(); Fade(Osd, 0, 350); };
+
+            _externalTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+            _externalTimer.Tick += (s, e) =>
+            {
+                _externalTimer.Stop();
+                var files = _externalQueue.ToArray();
+                _externalQueue.Clear();
+                if (files.Length > 0) OpenPaths(files, false);
+            };
+
+            RestorePlacement();
+            Loaded += OnLoaded;
+            Closing += OnClosing;
+            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            StateChanged += (s, e) => { if (WindowState != WindowState.Minimized && !_isFullscreen) _lastNonMinState = WindowState; };
+            ControlBar.SizeChanged += (s, e) => PlaylistPanel.Margin = new Thickness(0, 0, 0, ControlBar.ActualHeight);
+            // The Slider marks click-to-point mouse events as handled, so listen to handled events too
+            SeekBar.AddHandler(PreviewMouseLeftButtonDownEvent, new MouseButtonEventHandler(Seek_PreviewDown), true);
+            SeekBar.AddHandler(PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(Seek_PreviewUp), true);
+            Loc.Instance.Changed += RefreshTexts;
+            SizeChanged += (s, e) => ApplyButtonVisibility();
+        }
+
+        void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            VideoView.MediaPlayer = _mp;
+            UpdateVolumeUi();
+            UpdateRepeatShuffleUi();
+            UpdatePinUi();
+            RefreshTexts();
+            if (S.PlaylistPinned) ShowPlaylist(false);
+            ApplyButtonVisibility();
+            if (_startFullscreen) EnterFullscreen();
+            _uiTimer.Start();
+            _ = CheckUpdatesInBackground();
+            RefreshVisualState();
+            if (_startupArgs.Length > 0) OpenPaths(_startupArgs, false);
+        }
+
+        void OnClosing(object sender, CancelEventArgs e)
+        {
+            _uiTimer.Stop();
+            SaveCurrentResume();
+            ResumeStore.Save();
+            SavePlacement();
+            S.ShowRemaining = _showRemaining;
+            S.Save();
+            NativeMethods.KeepAwake(false);
+            var mp = _mp;
+            try { Task.Run(() => { try { mp.Stop(); } catch { } }).Wait(1500); } catch { }
+        }
+
+        // =====================================================================
+        //  Opening files
+        // =====================================================================
+
+        /// <summary>Called by a second instance (Open with / double-click in Explorer).</summary>
+        public void ReceiveExternal(string[] files)
+        {
+            BringToFront();
+            if (files == null || files.Length == 0) return;
+            _externalQueue.AddRange(files);
+            _externalTimer.Stop();
+            _externalTimer.Start();
+        }
+
+        void BringToFront()
+        {
+            if (WindowState == WindowState.Minimized)
+                WindowState = _isFullscreen ? WindowState.Maximized : _lastNonMinState;
+            Activate();
+            Topmost = true;
+            Topmost = false;
+            ApplyTopmost();
+            Focus();
+        }
+
+        public void OpenPaths(IList<string> paths, bool append)
+        {
+            var items = new List<string>();
+            foreach (var raw in paths)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                var p = raw.Trim().Trim('"');
+                if (MediaFormats.IsUrl(p)) { items.Add(p); continue; }
+                try
+                {
+                    if (Directory.Exists(p)) items.AddRange(MediaFormats.EnumerateFolder(p, true));
+                    else if (File.Exists(p))
+                    {
+                        if (MediaFormats.IsPlaylist(p)) items.AddRange(PlaylistIO.Load(p));
+                        else items.Add(Path.GetFullPath(p));
+                    }
+                }
+                catch (Exception ex) { AppPaths.Log(ex); }
+            }
+            if (items.Count == 0) return;
+
+            if (append)
+            {
+                int first = Playlist.Count;
+                foreach (var it in items) Playlist.Add(MakeItem(it));
+                Renumber();
+                if (!IsActive(_mp.State) && !_opening) PlayIndex(first);
+                return;
+            }
+
+            string start = items[0];
+            List<string> list = items;
+            bool singleFile = items.Count == 1 && paths.Count == 1 && File.Exists(start) && !MediaFormats.IsPlaylist(paths[0]);
+            if (singleFile && S.AutoFolderPlaylist)
+            {
+                try
+                {
+                    var siblings = MediaFormats.EnumerateFolder(Path.GetDirectoryName(start), false);
+                    if (siblings.Any(x => string.Equals(x, start, StringComparison.OrdinalIgnoreCase))) list = siblings;
+                }
+                catch (Exception ex) { AppPaths.Log(ex); }
+            }
+
+            SaveCurrentResume();
+            Playlist.Clear();
+            _history.Clear();
+            _shufflePlayed.Clear();
+            _current = null;
+            _currentIndex = -1;
+            foreach (var it in list) Playlist.Add(MakeItem(it));
+            Renumber();
+            int idx = list.FindIndex(x => string.Equals(x, start, StringComparison.OrdinalIgnoreCase));
+            PlayIndex(Math.Max(0, idx));
+        }
+
+        PlaylistItem MakeItem(string path)
+        {
+            var it = new PlaylistItem(path);
+            if (ResumeStore.TryGet(path, out var e)) it.ResumeText = "⟲ " + Fmt(e.PositionMs, e.LengthMs >= 3600000);
+            return it;
+        }
+
+        void Renumber()
+        {
+            for (int i = 0; i < Playlist.Count; i++) Playlist[i].Number = i + 1;
+            PlaylistCount.Text = Loc.F("Items", Playlist.Count);
+        }
+
+        void RefreshResumeBadges()
+        {
+            foreach (var it in Playlist)
+                it.ResumeText = ResumeStore.TryGet(it.FullPath, out var e) ? "⟲ " + Fmt(e.PositionMs, e.LengthMs >= 3600000) : "";
+        }
+
+        // =====================================================================
+        //  Playback
+        // =====================================================================
+
+        static bool IsActive(VLCState st) =>
+            st == VLCState.Playing || st == VLCState.Paused || st == VLCState.Opening || st == VLCState.Buffering;
+
+        void PlayIndex(int index, bool recordHistory = true)
+        {
+            if (index < 0 || index >= Playlist.Count) return;
+            SaveCurrentResume();
+
+            if (_current != null)
+            {
+                _current.IsCurrent = false;
+                if (recordHistory && _currentIndex >= 0 && _currentIndex != index) _history.Push(_currentIndex);
+            }
+            _currentIndex = index;
+            _current = Playlist[index];
+            _current.IsCurrent = true;
+            _shufflePlayed.Add(index);
+            PlaylistList.ScrollIntoView(_current);
+
+            var path = _current.FullPath;
+            var old = _media;
+            try
+            {
+                _media = MediaFormats.IsUrl(path)
+                    ? new VlcMedia(_libVLC, new Uri(path))
+                    : new VlcMedia(_libVLC, path, FromType.FromPath);
+            }
+            catch (Exception ex)
+            {
+                AppPaths.Log(ex);
+                ShowOsd(Loc.F("PlayError", _current.Name));
+                return;
+            }
+
+            long resume = 0, resumeLen = 0;
+            if (S.ResumePlayback && ResumeStore.TryGet(path, out var entry) && entry.PositionMs > 5000)
+            {
+                resume = entry.PositionMs;
+                resumeLen = entry.LengthMs;
+                _media.AddOption(":start-time=" + (resume / 1000.0).ToString("0.###", CultureInfo.InvariantCulture));
+            }
+
+            _hasVideo = !MediaFormats.IsAudio(path);
+            _videoChecked = false;
+            _opening = true;
+            _playStarted = DateTime.Now;
+            AudioArt.Source = null;
+            AudioIcon.Visibility = Visibility.Visible;
+            AudioTitle.Text = _current.Name;
+            AudioArtist.Text = "";
+
+            _mp.Play(_media);
+            old?.Dispose();
+
+            TitleText.Text = _current.Name;
+            Title = _current.Name + "  —  Egypt.Player";
+            SeekBar.Value = 0;
+            ShowOsd(resume > 0 ? Loc.F("ResumedFrom", Fmt(resume, resumeLen >= 3600000)) : _current.Name);
+            RefreshVisualState();
+        }
+
+        void OnEndReached()
+        {
+            if (_current != null)
+            {
+                ResumeStore.Remove(_current.FullPath);
+                _current.ResumeText = "";
+            }
+            _opening = false;
+            _consecutiveErrors = 0;
+            if (S.RepeatMode == "One") { PlayIndex(_currentIndex, false); return; }
+            int next = GetNextIndex(true);
+            if (next >= 0) PlayIndex(next);
+            else RefreshVisualState();
+        }
+
+        void OnPlayError()
+        {
+            _opening = false;
+            ShowOsd(Loc.F("PlayError", _current?.Name ?? ""), true);
+            _consecutiveErrors++;
+            if (_consecutiveErrors < Math.Min(Playlist.Count, 20))
+            {
+                int next = GetNextIndex(true);
+                if (next >= 0 && next != _currentIndex) { PlayIndex(next); return; }
+            }
+            RefreshVisualState();
+        }
+
+        int GetNextIndex(bool auto)
+        {
+            int n = Playlist.Count;
+            if (n == 0) return -1;
+            if (S.Shuffle)
+            {
+                if (n == 1) return auto && S.RepeatMode != "All" ? -1 : 0;
+                var remaining = Enumerable.Range(0, n).Where(i => !_shufflePlayed.Contains(i)).ToList();
+                if (remaining.Count == 0)
+                {
+                    if (auto && S.RepeatMode != "All") return -1;
+                    _shufflePlayed.Clear();
+                    remaining = Enumerable.Range(0, n).Where(i => i != _currentIndex).ToList();
+                }
+                return remaining[_rng.Next(remaining.Count)];
+            }
+            int next = _currentIndex + 1;
+            if (next < n) return next;
+            return S.RepeatMode == "All" ? 0 : -1;
+        }
+
+        void PlayPause()
+        {
+            var st = _mp.State;
+            if (st == VLCState.Playing) { _mp.SetPause(true); ShowOsd("❚❚  " + Loc.L("Pause")); }
+            else if (st == VLCState.Paused) { _mp.SetPause(false); ShowOsd("▶  " + Loc.L("Play")); }
+            else if (st == VLCState.Opening || st == VLCState.Buffering || _opening) { }
+            else if (_current != null && _currentIndex >= 0) PlayIndex(_currentIndex, false);
+            else if (Playlist.Count > 0) PlayIndex(0);
+            else ShowOpenFileDialog(false);
+        }
+
+        void StopPlayback()
+        {
+            SaveCurrentResume();
+            ResumeStore.Save();
+            _opening = false;
+            _mp.Stop();
+            RefreshVisualState();
+        }
+
+        void NextFile()
+        {
+            int i = GetNextIndex(false);
+            if (i >= 0) PlayIndex(i);
+        }
+
+        void PreviousFile()
+        {
+            if (Playlist.Count == 0) return;
+            if (S.Shuffle && _history.Count > 0)
+            {
+                int h = _history.Pop();
+                if (h < Playlist.Count) { PlayIndex(h, false); return; }
+            }
+            int p = _currentIndex - 1;
+            if (p < 0) p = S.RepeatMode == "All" ? Playlist.Count - 1 : -1;
+            if (p >= 0) PlayIndex(p);
+            else if (_mp.IsSeekable) _mp.Time = 0;
+        }
+
+        void Seek(int seconds)
+        {
+            if (!_mp.IsSeekable) return;
+            long len = _mp.Length;
+            long t = _mp.Time + seconds * 1000L;
+            if (len > 0) t = Math.Min(t, len - 1000);
+            t = Math.Max(0, t);
+            _mp.Time = t;
+            if (len > 0) SeekBar.Value = t;
+            UpdateTimeText(t, len);
+            bool h = len >= 3600000;
+            ShowOsd((seconds > 0 ? "» " : "« ") + Fmt(t, h) + " / " + Fmt(len, h));
+        }
+
+        void ChangeSpeed(int dir)
+        {
+            double cur = _mp.Rate;
+            double target = dir == 0 ? 1
+                : dir > 0 ? Rates.FirstOrDefault(r => r > cur + 0.01, Rates[Rates.Length - 1])
+                          : Rates.LastOrDefault(r => r < cur - 0.01, Rates[0]);
+            SetSpeed(target);
+        }
+
+        void SetSpeed(double r)
+        {
+            _mp.SetRate((float)r);
+            ShowOsd(Loc.F("SpeedOsd", r.ToString("0.##", CultureInfo.InvariantCulture)));
+        }
+
+        void SaveCurrentResume()
+        {
+            if (_current == null || !S.ResumePlayback || MediaFormats.IsUrl(_current.FullPath)) return;
+            if ((DateTime.Now - _playStarted).TotalSeconds < 3) return;
+            var st = _mp.State;
+            if (st != VLCState.Playing && st != VLCState.Paused) return;
+            long t = _mp.Time, len = _mp.Length;
+            if (len <= 0 || t < 0) return;
+            if (t < 5000 || len - t < 15000 || t > len * 0.97)
+            {
+                ResumeStore.Remove(_current.FullPath);
+                _current.ResumeText = "";
+            }
+            else
+            {
+                ResumeStore.Set(_current.FullPath, t, len);
+                _current.ResumeText = "⟲ " + Fmt(t, len >= 3600000);
+            }
+        }
+
+        // ---------- Volume ----------
+
+        void SetVolume(int v, bool osd = true)
+        {
+            _volume = Math.Clamp(v, 0, 150);
+            S.Volume = _volume;
+            if (_muted) { _muted = false; S.Muted = false; }
+            PushVolume();
+            UpdateVolumeUi();
+            if (osd) ShowOsd(Loc.F("VolumeOsd", _volume));
+        }
+
+        void ToggleMute()
+        {
+            _muted = !_muted;
+            S.Muted = _muted;
+            PushVolume();
+            UpdateVolumeUi();
+            ShowOsd(Loc.L(_muted ? "MutedOsd" : "UnmutedOsd"));
+        }
+
+        void PushVolume()
+        {
+            try { _mp.Volume = _volume; _mp.Mute = _muted; } catch { }
+        }
+
+        void UpdateVolumeUi()
+        {
+            _updatingVolume = true;
+            VolumeSlider.Value = _volume;
+            _updatingVolume = false;
+            VolumeText.Text = _volume + "%";
+            MuteButton.Content = _muted ? GMute : _volume == 0 ? GVol0 : _volume < 34 ? GVol1 : _volume < 67 ? GVol2 : GVol3;
+            VolumeSlider.Opacity = _muted ? 0.4 : 1;
+        }
+
+        // ---------- Full screen ----------
+
+        void ToggleFullscreen()
+        {
+            if (_isFullscreen) ExitFullscreen(); else EnterFullscreen();
+        }
+
+        void EnterFullscreen()
+        {
+            if (_isFullscreen) return;
+            _prevState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+            _prevStyle = WindowStyle;
+            _prevResize = ResizeMode;
+            _isFullscreen = true;
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            WindowState = WindowState.Maximized;
+            FullscreenButton.Content = GUnfull;
+        }
+
+        void ExitFullscreen()
+        {
+            if (!_isFullscreen) return;
+            _isFullscreen = false;
+            WindowState = WindowState.Normal;
+            WindowStyle = _prevStyle;
+            ResizeMode = _prevResize;
+            WindowState = _prevState;
+            FullscreenButton.Content = GFull;
+            OverlayRoot.Cursor = null;
+            ThemeManager.ApplyTitleBar(this);
+        }
+
+        // =====================================================================
+        //  Actions (keyboard / mouse)
+        // =====================================================================
+
+        public void Execute(PlayerAction a)
+        {
+            try
+            {
+                switch (a)
+                {
+                    case PlayerAction.None: return;
+                    case PlayerAction.PlayPause: PlayPause(); break;
+                    case PlayerAction.Stop: StopPlayback(); break;
+                    case PlayerAction.Next: NextFile(); break;
+                    case PlayerAction.Previous: PreviousFile(); break;
+                    case PlayerAction.SeekForward: Seek(S.SeekStep); break;
+                    case PlayerAction.SeekBackward: Seek(-S.SeekStep); break;
+                    case PlayerAction.SeekForwardLong: Seek(S.LongSeekStep); break;
+                    case PlayerAction.SeekBackwardLong: Seek(-S.LongSeekStep); break;
+                    case PlayerAction.VolumeUp: SetVolume(_volume + S.VolumeStep); break;
+                    case PlayerAction.VolumeDown: SetVolume(_volume - S.VolumeStep); break;
+                    case PlayerAction.Mute: ToggleMute(); break;
+                    case PlayerAction.ToggleFullscreen: ToggleFullscreen(); break;
+                    case PlayerAction.ExitFullscreen: ExitFullscreen(); break;
+                    case PlayerAction.SpeedUp: ChangeSpeed(1); break;
+                    case PlayerAction.SpeedDown: ChangeSpeed(-1); break;
+                    case PlayerAction.SpeedReset: ChangeSpeed(0); break;
+                    case PlayerAction.FrameStep: if (_mp.State == VLCState.Paused || _mp.State == VLCState.Playing) _mp.NextFrame(); break;
+                    case PlayerAction.TogglePlaylist: TogglePlaylist(); break;
+                    case PlayerAction.OpenFile: ShowOpenFileDialog(false); break;
+                    case PlayerAction.OpenFolder: ShowOpenFolderDialog(false); break;
+                    case PlayerAction.Screenshot: TakeScreenshot(); break;
+                    case PlayerAction.SearchSubtitles: OpenSubtitleSearch(); break;
+                    case PlayerAction.ToggleOnTop: CycleOnTop(); break;
+                    case PlayerAction.Settings: OpenSettings(); break;
+                    case PlayerAction.ContextMenu: ShowContextMenu(); break;
+                    case PlayerAction.Exit: Close(); break;
+                }
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+        }
+
+        public void HandleKeyDown(KeyEventArgs e)
+        {
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.ImeProcessed) key = e.ImeProcessedKey;
+            if (Gesture.IsModifier(key)) return;
+            var mods = Keyboard.Modifiers;
+
+            if (key == Key.F4 && mods == ModifierKeys.Alt) { e.Handled = true; Close(); return; }
+
+            if (PlaylistList.IsKeyboardFocusWithin && mods == ModifierKeys.None)
+            {
+                if (key == Key.Delete) { e.Handled = true; RemoveSelected(); return; }
+                if (key == Key.Enter && PlaylistList.SelectedItem is PlaylistItem sel)
+                {
+                    e.Handled = true;
+                    PlayIndex(Playlist.IndexOf(sel));
+                    return;
+                }
+            }
+
+            if (InputMap.TryGetKey(Gesture.Format(key, mods), out var action))
+            {
+                e.Handled = true;
+                Execute(action);
+            }
+        }
+
+        bool IsOnUi(object src)
+        {
+            var d = src as DependencyObject;
+            while (d != null)
+            {
+                if (d == ControlBar || d == PlaylistPanel || d == UpdateBanner || d is ButtonBase || d is Slider || d is ScrollBar) return true;
+                if (d == OverlayRoot) return false;
+                d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        static bool IsInside(object src, DependencyObject container)
+        {
+            var d = src as DependencyObject;
+            while (d != null)
+            {
+                if (d == container) return true;
+                d = d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        void Overlay_MouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (IsOnUi(e.OriginalSource)) return;
+            switch (e.ChangedButton)
+            {
+                case MouseButton.Left:
+                    if (e.ClickCount == 2)
+                    {
+                        _clickTimer.Stop();
+                        Execute(InputMap.Mouse(MouseTrigger.LeftDoubleClick));
+                    }
+                    else if (e.ClickCount == 1)
+                    {
+                        // Possible window drag (decided in MouseMove)
+                        _maybeDrag = S.DragToMove && !_isFullscreen && WindowState == WindowState.Normal;
+                        _dragStart = e.GetPosition(OverlayRoot);
+                        // On the welcome screen a single click does nothing (double-click still works)
+                        if (WelcomePanel.Visibility == Visibility.Visible && _current == null) break;
+                        if (InputMap.Mouse(MouseTrigger.LeftDoubleClick) == PlayerAction.None)
+                            Execute(InputMap.Mouse(MouseTrigger.LeftClick));
+                        else { _clickTimer.Stop(); _clickTimer.Start(); }   // wait to see if it's a double-click
+                    }
+                    e.Handled = true;
+                    break;
+                case MouseButton.Middle:
+                    Execute(InputMap.Mouse(MouseTrigger.MiddleClick)); e.Handled = true; break;
+                case MouseButton.XButton1:
+                    Execute(InputMap.Mouse(MouseTrigger.XButton1)); e.Handled = true; break;
+                case MouseButton.XButton2:
+                    Execute(InputMap.Mouse(MouseTrigger.XButton2)); e.Handled = true; break;
+            }
+        }
+
+        void Overlay_MouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Left) _maybeDrag = false;
+            if (e.ChangedButton == MouseButton.Right && !IsOnUi(e.OriginalSource))
+            {
+                Execute(InputMap.Mouse(MouseTrigger.RightClick));
+                e.Handled = true;
+            }
+        }
+
+        void Overlay_MouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            if (IsInside(e.OriginalSource, PlaylistPanel)) return;   // let the list scroll
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            var trig = e.Delta > 0 ? (ctrl ? MouseTrigger.CtrlWheelUp : MouseTrigger.WheelUp)
+                                   : (ctrl ? MouseTrigger.CtrlWheelDown : MouseTrigger.WheelDown);
+            Execute(InputMap.Mouse(trig));
+            e.Handled = true;
+        }
+
+        void Overlay_MouseMove(object sender, MouseEventArgs e)
+        {
+            var p = e.GetPosition(OverlayRoot);
+            if (_maybeDrag)
+            {
+                if (e.LeftButton != MouseButtonState.Pressed) _maybeDrag = false;
+                else if (Math.Abs(p.X - _dragStart.X) > 6 || Math.Abs(p.Y - _dragStart.Y) > 6)
+                {
+                    _maybeDrag = false;
+                    _clickTimer.Stop();          // it was a drag, not a click
+                    NativeMethods.StartWindowDrag(this);
+                    return;
+                }
+            }
+            if (Math.Abs(p.X - _lastMousePos.X) < 1 && Math.Abs(p.Y - _lastMousePos.Y) < 1) return;
+            _lastMousePos = p;
+            _lastMouseMove = DateTime.Now;
+            if (!_controlsVisible) ShowControls();
+
+            // Mouse reaches the right edge → show the playlist
+            if (!_playlistVisible && p.X >= OverlayRoot.ActualWidth - 16 && p.Y < OverlayRoot.ActualHeight - ControlBar.ActualHeight)
+                ShowPlaylist(true);
+        }
+
+        // =====================================================================
+        //  UI refresh
+        // =====================================================================
+
+        void UiTick(object sender, EventArgs e)
+        {
+            _tick++;
+            var st = _mp.State;
+
+            if (_opening && (st == VLCState.Playing || st == VLCState.Paused || st == VLCState.Error || st == VLCState.Ended
+                             || (DateTime.Now - _playStarted).TotalSeconds > 10))
+                _opening = false;
+
+            if (st != _lastState)
+            {
+                _lastState = st;
+                if (st == VLCState.Playing) { PushVolume(); _consecutiveErrors = 0; }
+                RefreshVisualState();
+            }
+
+            long len = _mp.Length, t = _mp.Time;
+
+            if (_userSeeking && Mouse.LeftButton == MouseButtonState.Released)
+            {
+                _userSeeking = false;
+                if (_mp.IsSeekable) _mp.Time = (long)SeekBar.Value;
+            }
+
+            if (!_userSeeking && (st == VLCState.Playing || st == VLCState.Paused))
+            {
+                if (len > 0)
+                {
+                    if (Math.Abs(SeekBar.Maximum - len) > 0.5) SeekBar.Maximum = len;
+                    SeekBar.Value = Math.Min(Math.Max(t, 0), len);
+                }
+                UpdateTimeText(t, len);
+            }
+
+            if (!_videoChecked && st == VLCState.Playing && t > 0)
+            {
+                _videoChecked = true;
+                PushVolume();   // make sure the saved volume is applied to the new audio output
+                bool hv = _mp.VideoTrackCount > 0;
+                if (hv != _hasVideo) { _hasVideo = hv; RefreshVisualState(); }
+                if (!_hasVideo) LoadAudioInfo();
+            }
+            else if (!_hasVideo && AudioArt.Source == null && st == VLCState.Playing && _tick % 8 == 0)
+                LoadAudioInfo();
+
+            ApplyTopmost();
+
+            if (_tick % 20 == 0) SaveCurrentResume();     // every 5 s
+            if (_tick % 120 == 0) ResumeStore.Save();     // every 30 s
+
+            // Auto-hide controls + cursor while a video plays
+            bool idle = (DateTime.Now - _lastMouseMove).TotalSeconds > S.AutoHideSeconds;
+            bool overUi = ControlBar.IsMouseOver || (_playlistVisible && PlaylistPanel.IsMouseOver) || _menuOpen || _userSeeking || _dialogOpen;
+            bool playingVideo = st == VLCState.Playing && _hasVideo;
+            if (playingVideo && idle && !overUi) { if (_controlsVisible) HideControls(); }
+            else if (!_controlsVisible) ShowControls();
+
+            // Auto-hide the playlist when it was opened by touching the right edge
+            if (_playlistVisible && _playlistByHover && !S.PlaylistPinned && !PlaylistPanel.IsMouseOver && !_menuOpen && !_dialogOpen)
+            {
+                if (_lastMousePos.X < OverlayRoot.ActualWidth - PlaylistPanel.ActualWidth - 30 || (idle && playingVideo))
+                    HidePlaylist();
+            }
+        }
+
+        void RefreshVisualState()
+        {
+            var st = _mp.State;
+            bool active = IsActive(st) || _opening;
+            WelcomePanel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+            AudioPanel.Visibility = active && !_hasVideo ? Visibility.Visible : Visibility.Collapsed;
+            bool playing = st == VLCState.Playing;
+            PlayPauseButton.Content = playing ? GPause : GPlay;
+            PlayPauseButton.ToolTip = Loc.L(playing ? "Pause" : "Play");
+            if (!active)
+            {
+                SeekBar.Value = 0;
+                UpdateTimeText(0, 0);
+                if (!_controlsVisible) ShowControls();
+                if (_current == null) { TitleText.Text = ""; Title = "Egypt.Player"; }
+            }
+            NativeMethods.KeepAwake(playing && _hasVideo);
+        }
+
+        void LoadAudioInfo()
+        {
+            if (_media == null) return;
+            try
+            {
+                string title = _media.Meta(MetadataType.Title);
+                string artist = _media.Meta(MetadataType.Artist);
+                string album = _media.Meta(MetadataType.Album);
+                string art = _media.Meta(MetadataType.ArtworkURL);
+                AudioTitle.Text = string.IsNullOrWhiteSpace(title) ? _current?.Name : title;
+                AudioArtist.Text = string.Join("  —  ", new[] { artist, album }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (!string.IsNullOrEmpty(art) && Uri.TryCreate(art, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath))
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.UriSource = uri;
+                    bmp.DecodePixelWidth = 460;
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    AudioArt.Source = bmp;
+                    AudioIcon.Visibility = Visibility.Collapsed;
+                }
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+        }
+
+        static string Fmt(long ms, bool hours)
+        {
+            if (ms < 0) ms = 0;
+            var ts = TimeSpan.FromMilliseconds(ms);
+            return hours ? $"{(int)ts.TotalHours:00}:{ts.Minutes:00}:{ts.Seconds:00}"
+                         : $"{(int)ts.TotalMinutes:00}:{ts.Seconds:00}";
+        }
+
+        void UpdateTimeText(long t, long len)
+        {
+            bool h = len >= 3600000 || t >= 3600000;
+            if (len <= 0) { TimeText.Text = Fmt(t, h) + " / --:--"; if (t <= 0) TimeText.Text = "00:00 / 00:00"; return; }
+            TimeText.Text = (_showRemaining ? "-" + Fmt(len - t, h) : Fmt(t, h)) + " / " + Fmt(len, h);
+        }
+
+        void ShowOsd(string text, bool force = false)
+        {
+            if (string.IsNullOrEmpty(text) || (!S.ShowOsd && !force)) return;
+            OsdText.Text = text;
+            Osd.BeginAnimation(OpacityProperty, null);
+            Osd.Opacity = 1;
+            _osdTimer.Stop();
+            _osdTimer.Start();
+        }
+
+        static void Fade(UIElement el, double to, int ms) =>
+            el.BeginAnimation(OpacityProperty, new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)));
+
+        void HideControls()
+        {
+            _controlsVisible = false;
+            Fade(ControlBar, 0, 300);
+            ControlBar.IsHitTestVisible = false;
+            if (_hasVideo) OverlayRoot.Cursor = Cursors.None;
+        }
+
+        void ShowControls()
+        {
+            _controlsVisible = true;
+            Fade(ControlBar, 1, 150);
+            ControlBar.IsHitTestVisible = true;
+            OverlayRoot.Cursor = null;
+        }
+
+        void RefreshTexts()
+        {
+            Renumber();
+            UpdateVolumeUi();
+            UpdateRepeatShuffleUi();
+            UpdatePinUi();
+            RefreshVisualState();
+        }
+
+        // =====================================================================
+        //  Playlist panel
+        // =====================================================================
+
+        void TogglePlaylist()
+        {
+            if (_playlistVisible) HidePlaylist(); else ShowPlaylist(false);
+        }
+
+        void ShowPlaylist(bool byHover)
+        {
+            _playlistByHover = byHover;
+            if (_playlistVisible) return;
+            _playlistVisible = true;
+            PlaylistPanel.Visibility = Visibility.Visible;
+            var anim = new DoubleAnimation(PlaylistPanel.Width, 0, TimeSpan.FromMilliseconds(180))
+            { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
+            PlaylistTransform.BeginAnimation(TranslateTransform.XProperty, anim);
+            if (_current != null) PlaylistList.ScrollIntoView(_current);
+        }
+
+        void HidePlaylist()
+        {
+            if (!_playlistVisible) return;
+            _playlistVisible = false;
+            var anim = new DoubleAnimation(0, PlaylistPanel.Width, TimeSpan.FromMilliseconds(160))
+            { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn } };
+            anim.Completed += (s, e) => { if (!_playlistVisible) PlaylistPanel.Visibility = Visibility.Collapsed; };
+            PlaylistTransform.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        void UpdatePinUi()
+        {
+            if (S.PlaylistPinned) PinButton.SetResourceReference(ForegroundProperty, "AccentBrush");
+            else PinButton.SetResourceReference(ForegroundProperty, "SubTextBrush");
+        }
+
+        void UpdateRepeatShuffleUi()
+        {
+            RepeatBtn.Content = S.RepeatMode == "One" ? GRepeatOne : GRepeatAll;
+            RepeatBtn.SetResourceReference(ForegroundProperty, S.RepeatMode == "Off" ? "SubTextBrush" : "AccentBrush");
+            RepeatBtn.ToolTip = Loc.L("Repeat" + S.RepeatMode);
+            ShuffleBtn.SetResourceReference(ForegroundProperty, S.Shuffle ? "AccentBrush" : "SubTextBrush");
+            ShuffleBtn.ToolTip = Loc.L(S.Shuffle ? "ShuffleOn" : "ShuffleOff");
+        }
+
+        void RemoveSelected()
+        {
+            var sel = PlaylistList.SelectedItems.Cast<PlaylistItem>().ToList();
+            if (sel.Count == 0) return;
+            bool removingCurrent = _current != null && sel.Contains(_current);
+            // items that stay and were before the current one
+            int keptBefore = _currentIndex < 0 ? 0 : Playlist.Take(_currentIndex).Count(x => !sel.Contains(x));
+            foreach (var it in sel) Playlist.Remove(it);
+            _history.Clear();
+            _shufflePlayed.Clear();
+            if (removingCurrent)
+                _currentIndex = keptBefore - 1;   // keep playing it; "Next" continues with what followed it
+            else if (_current != null) _currentIndex = Playlist.IndexOf(_current);
+            Renumber();
+        }
+
+        void ClearPlaylist()
+        {
+            SaveCurrentResume();
+            ResumeStore.Save();
+            _opening = false;
+            _mp.Stop();
+            Playlist.Clear();
+            _history.Clear();
+            _shufflePlayed.Clear();
+            _current = null;
+            _currentIndex = -1;
+            Renumber();
+            RefreshVisualState();
+        }
+
+        // =====================================================================
+        //  Dialogs / menu
+        // =====================================================================
+
+        void ShowOpenFileDialog(bool append)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Filter = MediaFormats.DialogFilter(), Title = Loc.L("OpenFile") };
+            bool? ok;
+            _dialogOpen = true;
+            try { ok = dlg.ShowDialog(this); } finally { _dialogOpen = false; }
+            if (ok == true) OpenPaths(dlg.FileNames, append);
+        }
+
+        void ShowOpenFolderDialog(bool append)
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Title = Loc.L("OpenFolder") };
+            bool? ok;
+            _dialogOpen = true;
+            try { ok = dlg.ShowDialog(this); } finally { _dialogOpen = false; }
+            if (ok == true) OpenPaths(new[] { dlg.FolderName }, append);
+        }
+
+        void OpenSettings()
+        {
+            var w = new SettingsWindow(_libVLC.Version) { Owner = this };
+            _dialogOpen = true;
+            bool? r;
+            try { r = w.ShowDialog(); } finally { _dialogOpen = false; }
+            if (r == true)
+            {
+                InputMap.Rebuild();
+                ApplyFrameStyle();
+                ApplyButtonVisibility();
+                RefreshTexts();
+            }
+            if (w.InstallerStarted) Close();
+            RefreshResumeBadges();
+        }
+
+        void TakeScreenshot()
+        {
+            if (!_hasVideo || _current == null || !IsActive(_mp.State)) return;
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player");
+            Directory.CreateDirectory(dir);
+            var name = Path.GetFileNameWithoutExtension(_current.Name);
+            foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+            var file = Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+            if (_mp.TakeSnapshot(0, file, 0, 0)) ShowOsd(Loc.L("ScreenshotSaved"));
+        }
+
+        MenuItem MI(string header, PlayerAction a)
+        {
+            var mi = new MenuItem { Header = header, InputGestureText = InputMap.DisplayFor(a) };
+            mi.Click += (s, e) => Execute(a);
+            return mi;
+        }
+
+        void ShowContextMenu()
+        {
+            var m = new ContextMenu
+            {
+                FlowDirection = Loc.Instance.FlowDirection,
+                PlacementTarget = OverlayRoot,
+                Placement = PlacementMode.MousePoint,
+            };
+            bool active = IsActive(_mp.State);
+
+            m.Items.Add(MI(Loc.L("OpenFile"), PlayerAction.OpenFile));
+            m.Items.Add(MI(Loc.L("OpenFolder"), PlayerAction.OpenFolder));
+            m.Items.Add(new Separator());
+            m.Items.Add(MI(Loc.L(_mp.State == VLCState.Playing ? "Pause" : "Play"), PlayerAction.PlayPause));
+            m.Items.Add(MI(Loc.L("Stop"), PlayerAction.Stop));
+            m.Items.Add(MI(Loc.L("Previous"), PlayerAction.Previous));
+            m.Items.Add(MI(Loc.L("Next"), PlayerAction.Next));
+            m.Items.Add(new Separator());
+
+            // Audio tracks
+            var audio = new MenuItem { Header = Loc.L("AudioTrack") };
+            try
+            {
+                int cur = _mp.AudioTrack;
+                foreach (var t in _mp.AudioTrackDescription)
+                {
+                    int id = t.Id;
+                    var mi = new MenuItem { Header = id < 0 ? Loc.L("Default") + " / -" : t.Name, IsChecked = id == cur };
+                    mi.Click += (s, e) => _mp.SetAudioTrack(id);
+                    audio.Items.Add(mi);
+                }
+            }
+            catch { }
+            audio.IsEnabled = audio.Items.Count > 0;
+            m.Items.Add(audio);
+
+            // Subtitles
+            var subs = new MenuItem { Header = Loc.L("Subtitles") };
+            try
+            {
+                int cur = _mp.Spu;
+                foreach (var t in _mp.SpuDescription)
+                {
+                    int id = t.Id;
+                    var mi = new MenuItem { Header = id < 0 ? "—" : t.Name, IsChecked = id == cur };
+                    mi.Click += (s, e) => _mp.SetSpu(id);
+                    subs.Items.Add(mi);
+                }
+            }
+            catch { }
+            if (subs.Items.Count > 0) subs.Items.Add(new Separator());
+            var online = MI(Loc.L("SubSearch") + "…", PlayerAction.SearchSubtitles);
+            online.IsEnabled = _current != null;
+            subs.Items.Add(online);
+            var load = new MenuItem { Header = Loc.L("LoadSubtitle"), IsEnabled = active };
+            load.Click += (s, e) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = MediaFormats.SubtitleFilter(), Title = Loc.L("LoadSubtitle") };
+                if (_current != null && !MediaFormats.IsUrl(_current.FullPath))
+                    dlg.InitialDirectory = Path.GetDirectoryName(_current.FullPath);
+                _dialogOpen = true;
+                try { if (dlg.ShowDialog(this) == true) _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(dlg.FileName).AbsoluteUri, true); }
+                finally { _dialogOpen = false; }
+            };
+            subs.Items.Add(load);
+            m.Items.Add(subs);
+
+            // Speed
+            var speed = new MenuItem { Header = Loc.L("Speed") };
+            double rate = _mp.Rate;
+            foreach (var r in Rates)
+            {
+                double rr = r;
+                var label = rr.ToString("0.##", CultureInfo.InvariantCulture) + "x" + (rr == 1 ? "  (" + Loc.L("Normal") + ")" : "");
+                var mi = new MenuItem { Header = label, IsChecked = Math.Abs(rate - rr) < 0.01 };
+                mi.Click += (s, e) => SetSpeed(rr);
+                speed.Items.Add(mi);
+            }
+            m.Items.Add(speed);
+
+            // Aspect ratio
+            var aspect = new MenuItem { Header = Loc.L("AspectRatio"), IsEnabled = active && _hasVideo };
+            string curAr = _mp.AspectRatio ?? "";
+            foreach (var ar in new[] { "", "16:9", "4:3", "21:9", "2.35:1", "16:10", "1:1" })
+            {
+                string a = ar;
+                var mi = new MenuItem { Header = a == "" ? Loc.L("Default") : a, IsChecked = curAr == a };
+                mi.Click += (s, e) => _mp.AspectRatio = a == "" ? null : a;
+                aspect.Items.Add(mi);
+            }
+            m.Items.Add(aspect);
+
+            m.Items.Add(new Separator());
+            m.Items.Add(MI(Loc.L("Fullscreen"), PlayerAction.ToggleFullscreen));
+            m.Items.Add(MI(Loc.L("Playlist"), PlayerAction.TogglePlaylist));
+            var onTop = new MenuItem { Header = Loc.L("OnTop") };
+            foreach (var mode in new[] { "Never", "Playing", "Always" })
+            {
+                string md = mode;
+                var mi = new MenuItem { Header = Loc.L("OnTop_" + md), IsChecked = S.OnTopMode == md };
+                mi.Click += (s, e) => SetOnTop(md);
+                onTop.Items.Add(mi);
+            }
+            m.Items.Add(onTop);
+            var shot = MI(Loc.L("Screenshot"), PlayerAction.Screenshot);
+            shot.IsEnabled = active && _hasVideo;
+            m.Items.Add(shot);
+            m.Items.Add(new Separator());
+            m.Items.Add(MI(Loc.L("Settings"), PlayerAction.Settings));
+            m.Items.Add(MI(Loc.L("Exit"), PlayerAction.Exit));
+
+            m.Opened += (s, e) => _menuOpen = true;
+            m.Closed += (s, e) => _menuOpen = false;
+            m.IsOpen = true;
+        }
+
+        // =====================================================================
+        //  Always on top / online subtitles
+        // =====================================================================
+
+        void ApplyTopmost()
+        {
+            bool want = S.OnTopMode == "Always" || (S.OnTopMode == "Playing" && _mp.State == VLCState.Playing);
+            if (Topmost != want) Topmost = want;
+        }
+
+        void SetOnTop(string mode)
+        {
+            S.OnTopMode = mode;
+            ApplyTopmost();
+            ShowOsd(Loc.F("OnTopOsd", Loc.L("OnTop_" + mode)));
+        }
+
+        void CycleOnTop() =>
+            SetOnTop(S.OnTopMode == "Playing" ? "Always" : S.OnTopMode == "Always" ? "Never" : "Playing");
+
+        void OpenSubtitleSearch()
+        {
+            if (_current == null) { ShowOsd(Loc.L("SubNoVideo")); return; }
+            var w = new SubtitleWindow(_current.FullPath, _current.Name) { Owner = this };
+            bool? ok;
+            _dialogOpen = true;
+            try { ok = w.ShowDialog(); } finally { _dialogOpen = false; }
+            if (ok == true && !string.IsNullOrEmpty(w.DownloadedPath))
+            {
+                if (!IsActive(_mp.State)) PlayIndex(_currentIndex, false);
+                _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(w.DownloadedPath).AbsoluteUri, true);
+                ShowOsd(Loc.L("SubLoaded"));
+            }
+        }
+
+        // =====================================================================
+        //  Updates
+        // =====================================================================
+
+        async Task CheckUpdatesInBackground()
+        {
+            try
+            {
+                if (!S.AutoCheckUpdates || !AppInfo.CanUpdate) return;
+                if ((DateTime.Now - S.LastUpdateCheck).TotalHours < 6) return;
+                await Task.Delay(4000);
+                var info = await UpdateService.CheckAsync();
+                S.LastUpdateCheck = DateTime.Now;
+                if (info == null || info.VersionText == S.SkippedVersion) return;
+                _pendingUpdate = info;
+                UpdateBannerText.Text = Loc.F("UpdAvailable", info.VersionText);
+                UpdateBanner.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }   // offline etc. — try again next start
+        }
+
+        void UpdateBanner_Click(object sender, RoutedEventArgs e)
+        {
+            UpdateBanner.Visibility = Visibility.Collapsed;
+            if (_pendingUpdate == null) return;
+            if (_isFullscreen) ExitFullscreen();
+            var w = new UpdateWindow(_pendingUpdate) { Owner = this };
+            _dialogOpen = true;
+            try { w.ShowDialog(); } finally { _dialogOpen = false; }
+            if (w.InstallerStarted) Close();
+        }
+
+        void UpdateBannerClose_Click(object sender, RoutedEventArgs e) => UpdateBanner.Visibility = Visibility.Collapsed;
+
+        // =====================================================================
+        //  Window placement
+        // =====================================================================
+
+        void RestorePlacement()
+        {
+            var wa = SystemParameters.WorkArea;
+            switch (S.StartupSize)
+            {
+                case "Maximized":
+                    WindowState = WindowState.Maximized;
+                    break;
+                case "Fullscreen":
+                    _startFullscreen = true;
+                    break;
+                case "Half":
+                    Width = Math.Max(MinWidth, wa.Width / 2);
+                    Height = Math.Max(MinHeight, wa.Height / 2);
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    break;
+                case "Custom":
+                    Width = Math.Clamp(S.CustomWidth, MinWidth, Math.Max(MinWidth, wa.Width));
+                    Height = Math.Clamp(S.CustomHeight, MinHeight, Math.Max(MinHeight, wa.Height));
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    break;
+                default:
+                    RestoreLastPlacement();
+                    break;
+            }
+            ApplyFrameStyle();
+        }
+
+        /// <summary>Normal window frame, or compact (no title bar).</summary>
+        void ApplyFrameStyle()
+        {
+            var style = S.WindowFrame == "Borderless" ? WindowStyle.None : WindowStyle.SingleBorderWindow;
+            if (_isFullscreen) { _prevStyle = style; _prevResize = ResizeMode.CanResize; return; }
+            WindowStyle = style;
+            ResizeMode = ResizeMode.CanResize;
+        }
+
+        /// <summary>Shows only the control-bar buttons the user wants; drops less important ones on narrow windows.</summary>
+        void ApplyButtonVisibility()
+        {
+            var hidden = S.HiddenButtons ?? new List<string>();
+            double w = ActualWidth > 0 ? ActualWidth : Width;
+            bool narrow = w < 900, tiny = w < 720;
+            void Set(UIElement el, bool show) => el.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+
+            Set(PrevBtn, !hidden.Contains("Previous"));
+            Set(StopBtn, !hidden.Contains("Stop"));
+            Set(NextBtn, !hidden.Contains("Next"));
+            Set(MuteButton, !hidden.Contains("Mute"));
+            Set(VolDownBtn, !hidden.Contains("VolumeButtons") && !tiny);
+            Set(VolUpBtn, !hidden.Contains("VolumeButtons") && !tiny);
+            Set(VolumeSlider, !hidden.Contains("VolumeSlider") && !tiny);
+            Set(VolumeText, !hidden.Contains("VolumeSlider") && !narrow);
+            Set(TimeText, !hidden.Contains("Time"));
+            Set(TitleText, !hidden.Contains("Title") && !narrow);
+            Set(OpenBtn, !hidden.Contains("OpenFile"));
+            Set(SubBtn, !hidden.Contains("Subtitles"));
+            Set(PlaylistBtn, !hidden.Contains("Playlist"));
+            Set(SettingsBtn, !hidden.Contains("Settings"));
+            Set(FullscreenButton, !hidden.Contains("Fullscreen"));
+        }
+
+        void RestoreLastPlacement()
+        {
+            if (S.WinWidth >= 400 && S.WinHeight >= 300)
+            {
+                var r = new Rect(S.WinLeft, S.WinTop, S.WinWidth, S.WinHeight);
+                var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                                  SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+                Width = S.WinWidth;
+                Height = S.WinHeight;
+                if (vs.IntersectsWith(r))
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Left = S.WinLeft;
+                    Top = S.WinTop;
+                }
+            }
+            if (S.WinMaximized) WindowState = WindowState.Maximized;
+        }
+
+        void SavePlacement()
+        {
+            var r = WindowState == WindowState.Normal && !_isFullscreen ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            if (!r.IsEmpty && r.Width > 0 && !double.IsInfinity(r.Width))
+            {
+                S.WinLeft = r.Left; S.WinTop = r.Top; S.WinWidth = r.Width; S.WinHeight = r.Height;
+            }
+            S.WinMaximized = _isFullscreen ? _prevState == WindowState.Maximized : WindowState == WindowState.Maximized;
+        }
+
+        // =====================================================================
+        //  Event handlers (XAML)
+        // =====================================================================
+
+        void OpenFile_Click(object sender, RoutedEventArgs e) => ShowOpenFileDialog(false);
+        void OpenFolder_Click(object sender, RoutedEventArgs e) => ShowOpenFolderDialog(false);
+        void PlayPause_Click(object sender, RoutedEventArgs e) => PlayPause();
+        void Stop_Click(object sender, RoutedEventArgs e) => StopPlayback();
+        void Prev_Click(object sender, RoutedEventArgs e) => PreviousFile();
+        void Next_Click(object sender, RoutedEventArgs e) => NextFile();
+        void Mute_Click(object sender, RoutedEventArgs e) => ToggleMute();
+        void VolUp_Click(object sender, RoutedEventArgs e) => SetVolume(_volume + S.VolumeStep);
+        void VolDown_Click(object sender, RoutedEventArgs e) => SetVolume(_volume - S.VolumeStep);
+        void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
+        void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
+        void PlaylistToggle_Click(object sender, RoutedEventArgs e) => TogglePlaylist();
+        void SubSearch_Click(object sender, RoutedEventArgs e) => OpenSubtitleSearch();
+        void AddFiles_Click(object sender, RoutedEventArgs e) => ShowOpenFileDialog(true);
+        void AddFolder_Click(object sender, RoutedEventArgs e) => ShowOpenFolderDialog(true);
+        void RemoveSelected_Click(object sender, RoutedEventArgs e) => RemoveSelected();
+        void ClearPlaylist_Click(object sender, RoutedEventArgs e) => ClearPlaylist();
+
+        void PlaylistClose_Click(object sender, RoutedEventArgs e)
+        {
+            S.PlaylistPinned = false;
+            UpdatePinUi();
+            HidePlaylist();
+        }
+
+        void Pin_Click(object sender, RoutedEventArgs e)
+        {
+            S.PlaylistPinned = !S.PlaylistPinned;
+            _playlistByHover = false;
+            UpdatePinUi();
+        }
+
+        void Shuffle_Click(object sender, RoutedEventArgs e)
+        {
+            S.Shuffle = !S.Shuffle;
+            _shufflePlayed.Clear();
+            if (_currentIndex >= 0) _shufflePlayed.Add(_currentIndex);
+            UpdateRepeatShuffleUi();
+            ShowOsd(Loc.L(S.Shuffle ? "ShuffleOn" : "ShuffleOff"));
+        }
+
+        void Repeat_Click(object sender, RoutedEventArgs e)
+        {
+            S.RepeatMode = S.RepeatMode == "Off" ? "All" : S.RepeatMode == "All" ? "One" : "Off";
+            UpdateRepeatShuffleUi();
+            ShowOsd(Loc.L("Repeat" + S.RepeatMode));
+        }
+
+        void LoadPlaylist_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Filter = Loc.L("PlaylistFiles") + "|*.m3u;*.m3u8;*.pls|" + Loc.L("AllFiles") + "|*.*",
+                Title = Loc.L("LoadPlaylist"),
+            };
+            bool? ok;
+            _dialogOpen = true;
+            try { ok = dlg.ShowDialog(this); } finally { _dialogOpen = false; }
+            if (ok == true) OpenPaths(new[] { dlg.FileName }, false);
+        }
+
+        void SavePlaylist_Click(object sender, RoutedEventArgs e)
+        {
+            if (Playlist.Count == 0) return;
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Filter = "M3U8|*.m3u8|M3U|*.m3u",
+                FileName = "Egypt.Player playlist.m3u8",
+                Title = Loc.L("SavePlaylist"),
+            };
+            bool? ok;
+            _dialogOpen = true;
+            try { ok = dlg.ShowDialog(this); } finally { _dialogOpen = false; }
+            if (ok == true)
+            {
+                try { PlaylistIO.Save(dlg.FileName, Playlist.Select(p => p.FullPath)); }
+                catch (Exception ex) { AppPaths.Log(ex); MessageBox.Show(ex.Message, "Egypt.Player"); }
+            }
+        }
+
+        void Playlist_DoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not Visual src) return;
+            if (ItemsControl.ContainerFromElement(PlaylistList, src) is ListBoxItem lbi && lbi.DataContext is PlaylistItem it)
+            {
+                PlayIndex(Playlist.IndexOf(it));
+                e.Handled = true;
+            }
+        }
+
+        void Time_Click(object sender, MouseButtonEventArgs e)
+        {
+            _showRemaining = !_showRemaining;
+            UpdateTimeText(_mp.Time, _mp.Length);
+            e.Handled = true;
+        }
+
+        void Seek_PreviewDown(object sender, MouseButtonEventArgs e) => _userSeeking = true;
+
+        void Seek_PreviewUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!_userSeeking) return;
+            _userSeeking = false;
+            if (_mp.IsSeekable && _mp.Length > 0) _mp.Time = (long)SeekBar.Value;
+        }
+
+        void Seek_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_userSeeking || !IsLoaded) return;
+            UpdateTimeText((long)e.NewValue, _mp.Length);
+            // live scrubbing while dragging
+            if (_mp.IsSeekable && (DateTime.Now - _lastScrub).TotalMilliseconds > 200)
+            {
+                _lastScrub = DateTime.Now;
+                _mp.Time = (long)e.NewValue;
+            }
+        }
+
+        void Volume_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_updatingVolume || !IsLoaded) return;
+            SetVolume((int)Math.Round(e.NewValue), false);
+        }
+
+        void Overlay_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        void Overlay_Drop(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
+                OpenPaths(files, (e.KeyStates & DragDropKeyStates.ControlKey) != 0);
+            e.Handled = true;
+        }
+
+        void Playlist_Drop(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) OpenPaths(files, true);
+            e.Handled = true;
+        }
+    }
+}

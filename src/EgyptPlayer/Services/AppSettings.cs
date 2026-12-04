@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace EgyptPlayer.Services
+{
+    public static class AppPaths
+    {
+        public static string DataDir
+        {
+            get
+            {
+                var d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EgyptPlayer");
+                Directory.CreateDirectory(d);
+                return d;
+            }
+        }
+
+        public static readonly JsonSerializerOptions Json = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+
+        public static void Log(Exception ex)
+        {
+            try { File.AppendAllText(Path.Combine(DataDir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\r\n\r\n"); } catch { }
+        }
+    }
+
+    public class AppSettings
+    {
+        public string Language { get; set; } = "";
+        public string Theme { get; set; } = "Black";
+        public string Accent { get; set; } = ThemeManager.DefaultAccent;
+
+        public bool ResumePlayback { get; set; } = true;
+        public bool AutoFolderPlaylist { get; set; } = true;
+        public bool SingleInstance { get; set; } = true;
+        public bool HardwareDecoding { get; set; } = true;
+        public bool RememberVolume { get; set; } = true;
+
+        /// <summary>Never / Playing / Always — keep the window above all other windows.</summary>
+        public string OnTopMode { get; set; } = "Playing";
+
+        /// <summary>Free key from https://www.opensubtitles.com/consumers</summary>
+        public string OpenSubtitlesKey { get; set; } = "";
+        /// <summary>Free key from https://subdl.com (profile → API)</summary>
+        public string SubDLKey { get; set; } = "";
+        /// <summary>Free key from https://subsource.net (account → API tab)</summary>
+        public string SubSourceKey { get; set; } = "";
+        public string SubtitleLang { get; set; } = "ar";
+
+        public int Volume { get; set; } = 80;
+        public bool Muted { get; set; }
+        public int SeekStep { get; set; } = 5;
+        public int LongSeekStep { get; set; } = 60;
+        public int VolumeStep { get; set; } = 5;
+
+        // ----- Window & controls -----
+        /// <summary>Remember / Maximized / Fullscreen / Half / Custom</summary>
+        public string StartupSize { get; set; } = "Remember";
+        public int CustomWidth { get; set; } = 1280;
+        public int CustomHeight { get; set; } = 720;
+        /// <summary>Normal / Borderless</summary>
+        public string WindowFrame { get; set; } = "Normal";
+        public bool DragToMove { get; set; } = true;
+        public int AutoHideSeconds { get; set; } = 3;
+        public bool ShowOsd { get; set; } = true;
+        /// <summary>Control-bar buttons the user switched off.</summary>
+        public List<string> HiddenButtons { get; set; } = new List<string>();
+
+        // ----- Updates -----
+        public bool AutoCheckUpdates { get; set; } = true;
+        public string SkippedVersion { get; set; } = "";
+        public DateTime LastUpdateCheck { get; set; }
+
+        /// <summary>Off / All / One</summary>
+        public string RepeatMode { get; set; } = "Off";
+        public bool Shuffle { get; set; }
+        public bool ShowRemaining { get; set; }
+        public bool PlaylistPinned { get; set; }
+
+        public double WinLeft { get; set; }
+        public double WinTop { get; set; }
+        public double WinWidth { get; set; }
+        public double WinHeight { get; set; }
+        public bool WinMaximized { get; set; }
+
+        /// <summary>Action name → up to two key gestures (e.g. "Ctrl+Right").</summary>
+        public Dictionary<string, List<string>> KeyBindings { get; set; } = new Dictionary<string, List<string>>();
+
+        /// <summary>Mouse trigger name → action name.</summary>
+        public Dictionary<string, string> MouseBindings { get; set; } = new Dictionary<string, string>();
+
+        static string FilePath => Path.Combine(AppPaths.DataDir, "settings.json");
+
+        public static AppSettings Load()
+        {
+            AppSettings s = null;
+            try
+            {
+                if (File.Exists(FilePath))
+                    s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), AppPaths.Json);
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+            s ??= new AppSettings();
+            s.KeyBindings ??= new Dictionary<string, List<string>>();
+            s.MouseBindings ??= new Dictionary<string, string>();
+
+            // Add defaults for anything missing (keeps user changes, adds new actions)
+            foreach (var kv in InputDefaults.KeyStrings())
+                if (!s.KeyBindings.ContainsKey(kv.Key)) s.KeyBindings[kv.Key] = kv.Value;
+            foreach (var kv in InputDefaults.MouseStrings())
+                if (!s.MouseBindings.ContainsKey(kv.Key)) s.MouseBindings[kv.Key] = kv.Value;
+
+            if (s.RepeatMode != "All" && s.RepeatMode != "One") s.RepeatMode = "Off";
+            if (s.OnTopMode != "Never" && s.OnTopMode != "Always") s.OnTopMode = "Playing";
+            s.OpenSubtitlesKey ??= "";
+            s.HiddenButtons ??= new List<string>();
+            s.SkippedVersion ??= "";
+            if (!new[] { "Remember", "Maximized", "Fullscreen", "Half", "Custom" }.Contains(s.StartupSize)) s.StartupSize = "Remember";
+            if (s.WindowFrame != "Borderless") s.WindowFrame = "Normal";
+            s.CustomWidth = Math.Clamp(s.CustomWidth, 480, 7680);
+            s.CustomHeight = Math.Clamp(s.CustomHeight, 300, 4320);
+            s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
+            s.SubDLKey ??= "";
+            s.SubSourceKey ??= "";
+            if (string.IsNullOrEmpty(s.SubtitleLang)) s.SubtitleLang = "ar";
+            s.Volume = Math.Clamp(s.Volume, 0, 150);
+            if (s.SeekStep <= 0) s.SeekStep = 5;
+            if (s.LongSeekStep <= 0) s.LongSeekStep = 60;
+            if (s.VolumeStep <= 0) s.VolumeStep = 5;
+            return s;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                var tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, JsonSerializer.Serialize(this, AppPaths.Json));
+                File.Move(tmp, FilePath, true);
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+        }
+    }
+}

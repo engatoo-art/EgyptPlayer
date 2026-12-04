@@ -1,0 +1,26 @@
+<Application x:Class="EgyptPlayer.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Themes/Styles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Default theme (Black + Gold). ThemeManager replaces these at runtime. -->
+            <SolidColorBrush x:Key="BgBrush" Color="#000000" />
+            <SolidColorBrush x:Key="PanelBrush" Color="#141414" />
+            <SolidColorBrush x:Key="BarBrush" Color="#E0141414" />
+            <SolidColorBrush x:Key="TextBrush" Color="#F2F2F2" />
+            <SolidColorBrush x:Key="SubTextBrush" Color="#9E9E9E" />
+            <SolidColorBrush x:Key="AccentBrush" Color="#D4AF37" />
+            <SolidColorBrush x:Key="AccentSoftBrush" Color="#55D4AF37" />
+            <SolidColorBrush x:Key="AccentTextBrush" Color="#000000" />
+            <SolidColorBrush x:Key="HoverBrush" Color="#1AF2F2F2" />
+            <SolidColorBrush x:Key="PressedBrush" Color="#2EF2F2F2" />
+            <SolidColorBrush x:Key="LineBrush" Color="#22F2F2F2" />
+            <SolidColorBrush x:Key="TrackBrush" Color="#40F2F2F2" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

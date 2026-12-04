@@ -1,0 +1,458 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using EgyptPlayer.Services;
+
+namespace EgyptPlayer
+{
+    public class KeyRow : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        void On(string n) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
+
+        public PlayerAction Action { get; init; }
+        public string Name { get; init; }
+
+        string _k1 = "", _k2 = "";
+        public string Key1 { get => _k1; set { _k1 = value ?? ""; On(nameof(Key1)); On(nameof(Key1Display)); } }
+        public string Key2 { get => _k2; set { _k2 = value ?? ""; On(nameof(Key2)); On(nameof(Key2Display)); } }
+        public string Key1Display => Gesture.Display(_k1);
+        public string Key2Display => Gesture.Display(_k2);
+    }
+
+    public class ActionOption
+    {
+        public PlayerAction Action { get; init; }
+        public string Name { get; init; }
+    }
+
+    public class MouseRow : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        public MouseTrigger Trigger { get; init; }
+        public string Name { get; init; }
+        public List<ActionOption> Options { get; init; }
+
+        PlayerAction _a;
+        public PlayerAction Action
+        {
+            get => _a;
+            set { _a = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Action))); }
+        }
+    }
+
+    public partial class SettingsWindow : Window
+    {
+        static AppSettings S => App.Settings;
+
+        readonly ObservableCollection<KeyRow> _keyRows = new ObservableCollection<KeyRow>();
+        readonly ObservableCollection<MouseRow> _mouseRows = new ObservableCollection<MouseRow>();
+        string _theme, _accent;
+        bool _saved;
+
+        static readonly int[] SeekSteps = { 1, 2, 3, 5, 10, 15, 20, 30 };
+        static readonly int[] LongSeekSteps = { 20, 30, 60, 90, 120, 300, 600 };
+        static readonly int[] VolumeSteps = { 1, 2, 5, 10 };
+        static readonly int[] AutoHideSteps = { 1, 2, 3, 4, 5, 8, 10, 15 };
+        static readonly string[] BarButtons =
+            { "Previous", "Stop", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles", "Playlist", "Settings", "Fullscreen" };
+        readonly Dictionary<string, CheckBox> _buttonChecks = new Dictionary<string, CheckBox>();
+
+        /// <summary>True when an update installer was started from the About page.</summary>
+        public bool InstallerStarted { get; private set; }
+
+        public SettingsWindow(string engineVersion)
+        {
+            InitializeComponent();
+            Title = Loc.L("Settings") + "  —  Egypt.Player";
+            SourceInitialized += (s, e) => ThemeManager.ApplyTitleBar(this);
+            Closing += OnClosing;
+
+            // General
+            foreach (ComboBoxItem it in LangCombo.Items)
+                if ((string)it.Tag == Loc.Instance.Lang) LangCombo.SelectedItem = it;
+            foreach (ComboBoxItem it in OnTopCombo.Items)
+                if ((string)it.Tag == S.OnTopMode) OnTopCombo.SelectedItem = it;
+            if (OnTopCombo.SelectedItem == null) OnTopCombo.SelectedIndex = 0;
+            ResumeChk.IsChecked = S.ResumePlayback;
+            FolderChk.IsChecked = S.AutoFolderPlaylist;
+            SingleChk.IsChecked = S.SingleInstance;
+            HwChk.IsChecked = S.HardwareDecoding;
+            RememberVolChk.IsChecked = S.RememberVolume;
+            FillCombo(SeekCombo, SeekSteps, S.SeekStep);
+            FillCombo(LongSeekCombo, LongSeekSteps, S.LongSeekStep);
+            FillCombo(VolStepCombo, VolumeSteps, S.VolumeStep);
+
+            // Window & controls
+            SelectByTag(StartupCombo, S.StartupSize);
+            CustomWBox.Text = S.CustomWidth.ToString();
+            CustomHBox.Text = S.CustomHeight.ToString();
+            SelectByTag(FrameCombo, S.WindowFrame);
+            DragChk.IsChecked = S.DragToMove;
+            OsdChk.IsChecked = S.ShowOsd;
+            FillCombo(AutoHideCombo, AutoHideSteps, S.AutoHideSeconds);
+            foreach (var key in BarButtons)
+            {
+                var cb = new CheckBox { Content = Loc.L("Btn_" + key), Width = 230, IsChecked = !S.HiddenButtons.Contains(key) };
+                _buttonChecks[key] = cb;
+                ButtonsPanel.Children.Add(cb);
+            }
+
+            // Updates
+            AutoUpdateChk.IsChecked = S.AutoCheckUpdates;
+            if (!AppInfo.CanUpdate) UpdateStatus.Text = Loc.L("UpdNotConfigured");
+
+            // Appearance
+            _theme = S.Theme;
+            _accent = S.Accent;
+            BuildSwatches();
+            HexBox.Text = _accent;
+            HexBox.TextChanged += (s, e) =>
+            {
+                if (ThemeManager.TryParse(HexBox.Text, out var c)) HexPreview.Background = new SolidColorBrush(c);
+            };
+            if (ThemeManager.TryParse(_accent, out var c0)) HexPreview.Background = new SolidColorBrush(c0);
+
+            // Subtitles
+            BuildSubKeyRows();
+            foreach (var l in SubtitleSearch.Languages)
+            {
+                var item = new ComboBoxItem { Content = l.Name, Tag = l.Code };
+                SubLangCombo.Items.Add(item);
+                if (l.Code == S.SubtitleLang) SubLangCombo.SelectedItem = item;
+            }
+            if (SubLangCombo.SelectedItem == null) SubLangCombo.SelectedIndex = 0;
+
+            // Keyboard & mouse
+            LoadKeyRows(S.KeyBindings);
+            KeyList.ItemsSource = _keyRows;
+            LoadMouseRows(S.MouseBindings);
+            MouseList.ItemsSource = _mouseRows;
+
+            // About
+            VersionText.Text = Loc.F("Version", AppInfo.VersionText);
+            EngineText.Text = Loc.F("Engine", engineVersion);
+
+            Nav.SelectedIndex = 0;
+        }
+
+        static void FillCombo(ComboBox cb, int[] values, int current)
+        {
+            var list = values.ToList();
+            if (!list.Contains(current)) { list.Add(current); list.Sort(); }
+            cb.ItemsSource = list;
+            cb.SelectedItem = current;
+        }
+
+        void Nav_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            var tag = (Nav.SelectedItem as ListBoxItem)?.Tag as string ?? "General";
+            PageGeneral.Visibility = tag == "General" ? Visibility.Visible : Visibility.Collapsed;
+            PageAppearance.Visibility = tag == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
+            PageInterface.Visibility = tag == "Interface" ? Visibility.Visible : Visibility.Collapsed;
+            PageKeyboard.Visibility = tag == "Keyboard" ? Visibility.Visible : Visibility.Collapsed;
+            PageMouse.Visibility = tag == "Mouse" ? Visibility.Visible : Visibility.Collapsed;
+            PageAssoc.Visibility = tag == "Assoc" ? Visibility.Visible : Visibility.Collapsed;
+            PageSubs.Visibility = tag == "Subs" ? Visibility.Visible : Visibility.Collapsed;
+            PageAbout.Visibility = tag == "About" ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---------------- Appearance (live preview) ----------------
+
+        void BuildSwatches()
+        {
+            ThemePanel.Children.Clear();
+            foreach (var t in ThemeManager.Themes)
+            {
+                var id = t.Id;
+                var inner = new Border
+                {
+                    Width = 128,
+                    Height = 74,
+                    CornerRadius = new CornerRadius(7),
+                    Background = new SolidColorBrush(t.Bg),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, t.Text.R, t.Text.G, t.Text.B)),
+                    BorderThickness = new Thickness(1),
+                    Child = new Grid
+                    {
+                        Children =
+                        {
+                            new Border { Height = 18, VerticalAlignment = VerticalAlignment.Bottom, Background = new SolidColorBrush(t.Panel),
+                                         CornerRadius = new CornerRadius(0, 0, 7, 7) },
+                            new TextBlock { Text = Loc.L("Theme_" + t.Id), Foreground = new SolidColorBrush(t.Text), FontSize = 13,
+                                            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                                            Margin = new Thickness(0, 0, 0, 14) },
+                        }
+                    }
+                };
+                var b = new Button { Style = (Style)FindResource("SwatchButton"), Content = inner, Tag = id == _theme ? "sel" : null };
+                b.Click += (s, e) => { _theme = id; Preview(); };
+                ThemePanel.Children.Add(b);
+            }
+
+            AccentPanel.Children.Clear();
+            foreach (var hex in ThemeManager.Accents)
+            {
+                var h = hex;
+                ThemeManager.TryParse(h, out var col);
+                var b = new Button
+                {
+                    Style = (Style)FindResource("SwatchButton"),
+                    Content = new Ellipse { Width = 34, Height = 34, Fill = new SolidColorBrush(col) },
+                    Tag = string.Equals(h, _accent, StringComparison.OrdinalIgnoreCase) ? "sel" : null,
+                    ToolTip = h,
+                };
+                b.Click += (s, e) => { _accent = h; HexBox.Text = h; Preview(); };
+                AccentPanel.Children.Add(b);
+            }
+        }
+
+        void Preview()
+        {
+            ThemeManager.Apply(_theme, _accent);
+            BuildSwatches();
+        }
+
+        void ApplyHex_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ThemeManager.TryParse(HexBox.Text, out var c)) return;
+            _accent = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            HexBox.Text = _accent;
+            Preview();
+        }
+
+        // ---------------- Keyboard ----------------
+
+        void LoadKeyRows(Dictionary<string, List<string>> map)
+        {
+            _keyRows.Clear();
+            foreach (PlayerAction a in Enum.GetValues(typeof(PlayerAction)))
+            {
+                if (a == PlayerAction.None) continue;
+                map.TryGetValue(a.ToString(), out var keys);
+                keys ??= new List<string>();
+                _keyRows.Add(new KeyRow
+                {
+                    Action = a,
+                    Name = Loc.L("Act_" + a),
+                    Key1 = keys.Count > 0 ? keys[0] : "",
+                    Key2 = keys.Count > 1 ? keys[1] : "",
+                });
+            }
+        }
+
+        void KeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            var tb = (TextBox)sender;
+            if (tb.DataContext is not KeyRow row) return;
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (key == Key.ImeProcessed) key = e.ImeProcessedKey;
+            var mods = Keyboard.Modifiers;
+            if (key == Key.Tab && mods == ModifierKeys.None) return;   // keep Tab for navigation
+            e.Handled = true;
+            if (Gesture.IsModifier(key)) return;
+
+            var g = Gesture.Format(key, mods);
+            bool slot1 = (string)tb.Tag == "1";
+            KeyStatus.Text = "";
+
+            // A key can belong to one command only
+            foreach (var r in _keyRows)
+            {
+                if (r.Key1 == g && !(r == row && slot1))
+                {
+                    r.Key1 = "";
+                    if (r != row) KeyStatus.Text = Loc.F("KeyMoved", Gesture.Display(g), r.Name);
+                }
+                if (r.Key2 == g && !(r == row && !slot1))
+                {
+                    r.Key2 = "";
+                    if (r != row) KeyStatus.Text = Loc.F("KeyMoved", Gesture.Display(g), r.Name);
+                }
+            }
+            if (slot1) row.Key1 = g; else row.Key2 = g;
+        }
+
+        void KeyClear_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is KeyRow row) { row.Key1 = ""; row.Key2 = ""; }
+        }
+
+        void ResetKeys_Click(object sender, RoutedEventArgs e)
+        {
+            LoadKeyRows(InputDefaults.KeyStrings());
+            KeyStatus.Text = "";
+        }
+
+        // ---------------- Mouse ----------------
+
+        void LoadMouseRows(Dictionary<string, string> map)
+        {
+            var options = Enum.GetValues(typeof(PlayerAction)).Cast<PlayerAction>()
+                              .Select(a => new ActionOption { Action = a, Name = Loc.L("Act_" + a) }).ToList();
+            _mouseRows.Clear();
+            foreach (MouseTrigger t in Enum.GetValues(typeof(MouseTrigger)))
+            {
+                var action = PlayerAction.None;
+                if (map.TryGetValue(t.ToString(), out var name)) Enum.TryParse(name, out action);
+                _mouseRows.Add(new MouseRow { Trigger = t, Name = Loc.L("Mouse_" + t), Options = options, Action = action });
+            }
+        }
+
+        void ResetMouse_Click(object sender, RoutedEventArgs e) => LoadMouseRows(InputDefaults.MouseStrings());
+
+        // ---------------- General / associations ----------------
+
+        void ClearHistory_Click(object sender, RoutedEventArgs e)
+        {
+            ResumeStore.Clear();
+            GeneralStatus.Text = Loc.L("HistoryCleared");
+        }
+
+        void RegisterAssoc_Click(object sender, RoutedEventArgs e)
+        {
+            try { FileAssociation.Register(Environment.ProcessPath); AssocStatus.Text = Loc.L("AssocDone"); }
+            catch (Exception ex) { AssocStatus.Text = ex.Message; AppPaths.Log(ex); }
+        }
+
+        void UnregisterAssoc_Click(object sender, RoutedEventArgs e)
+        {
+            try { FileAssociation.Unregister(); AssocStatus.Text = Loc.L("UnassocDone"); }
+            catch (Exception ex) { AssocStatus.Text = ex.Message; AppPaths.Log(ex); }
+        }
+
+        void OpenDefaultApps_Click(object sender, RoutedEventArgs e) => FileAssociation.OpenDefaultApps();
+
+        readonly Dictionary<string, TextBox> _subKeyBoxes = new Dictionary<string, TextBox>();
+
+        void BuildSubKeyRows()
+        {
+            foreach (var p in SubtitleSearch.Providers)
+            {
+                var row = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var label = new TextBlock { Text = p.Name, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
+                var box = new TextBox
+                {
+                    FlowDirection = FlowDirection.LeftToRight,
+                    Text = p.Name == "SubDL" ? S.SubDLKey : p.Name == "SubSource" ? S.SubSourceKey : S.OpenSubtitlesKey,
+                };
+                Grid.SetColumn(box, 1);
+                var page = p.KeyPage;
+                var get = new Button { Style = (Style)FindResource("TextButton"), Content = Loc.L("SubGetKey"), Margin = new Thickness(10, 0, 0, 0) };
+                get.Click += (s, e) => { try { Process.Start(new ProcessStartInfo(page) { UseShellExecute = true }); } catch { } };
+                Grid.SetColumn(get, 2);
+                row.Children.Add(label);
+                row.Children.Add(box);
+                row.Children.Add(get);
+                SubKeyRows.Children.Add(row);
+                _subKeyBoxes[p.Name] = box;
+            }
+        }
+
+        // ---------------- Save / cancel ----------------
+
+        void Save_Click(object sender, RoutedEventArgs e)
+        {
+            bool restartNeeded = (HwChk.IsChecked == true) != S.HardwareDecoding || (SingleChk.IsChecked == true) != S.SingleInstance;
+
+            S.Language = (LangCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "en";
+            S.ResumePlayback = ResumeChk.IsChecked == true;
+            S.AutoFolderPlaylist = FolderChk.IsChecked == true;
+            S.SingleInstance = SingleChk.IsChecked == true;
+            S.HardwareDecoding = HwChk.IsChecked == true;
+            S.RememberVolume = RememberVolChk.IsChecked == true;
+            S.OnTopMode = (OnTopCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "Playing";
+            S.SubDLKey = _subKeyBoxes["SubDL"].Text.Trim();
+            S.SubSourceKey = _subKeyBoxes["SubSource"].Text.Trim();
+            S.OpenSubtitlesKey = _subKeyBoxes["OpenSubtitles"].Text.Trim();
+            S.SubtitleLang = (SubLangCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "ar";
+            if (SeekCombo.SelectedItem is int ss) S.SeekStep = ss;
+            if (LongSeekCombo.SelectedItem is int ls) S.LongSeekStep = ls;
+            if (VolStepCombo.SelectedItem is int vs) S.VolumeStep = vs;
+
+            S.StartupSize = TagOf(StartupCombo, "Remember");
+            if (int.TryParse(CustomWBox.Text.Trim(), out int cw)) S.CustomWidth = Math.Clamp(cw, 480, 7680);
+            if (int.TryParse(CustomHBox.Text.Trim(), out int ch)) S.CustomHeight = Math.Clamp(ch, 300, 4320);
+            S.WindowFrame = TagOf(FrameCombo, "Normal");
+            S.DragToMove = DragChk.IsChecked == true;
+            S.ShowOsd = OsdChk.IsChecked == true;
+            if (AutoHideCombo.SelectedItem is int ah) S.AutoHideSeconds = ah;
+            S.HiddenButtons = _buttonChecks.Where(kv => kv.Value.IsChecked != true).Select(kv => kv.Key).ToList();
+            S.AutoCheckUpdates = AutoUpdateChk.IsChecked == true;
+
+            S.Theme = _theme;
+            S.Accent = _accent;
+
+            S.KeyBindings = _keyRows.ToDictionary(
+                r => r.Action.ToString(),
+                r => new[] { r.Key1, r.Key2 }.Where(k => !string.IsNullOrEmpty(k)).ToList());
+            S.MouseBindings = _mouseRows.ToDictionary(r => r.Trigger.ToString(), r => r.Action.ToString());
+
+            S.Save();
+            ThemeManager.Apply(S.Theme, S.Accent);
+            Loc.Instance.SetLanguage(S.Language);
+
+            _saved = true;
+            if (restartNeeded) MessageBox.Show(this, Loc.L("RestartNote"), "Egypt.Player", MessageBoxButton.OK, MessageBoxImage.Information);
+            DialogResult = true;
+        }
+
+        void Cancel_Click(object sender, RoutedEventArgs e) => Close();
+
+        static void SelectByTag(ComboBox cb, string tag)
+        {
+            foreach (ComboBoxItem it in cb.Items)
+                if ((string)it.Tag == tag) { cb.SelectedItem = it; return; }
+            cb.SelectedIndex = 0;
+        }
+
+        static string TagOf(ComboBox cb, string fallback) => (cb.SelectedItem as ComboBoxItem)?.Tag as string ?? fallback;
+
+        void StartupCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (CustomSizePanel != null)
+                CustomSizePanel.Visibility = TagOf(StartupCombo, "") == "Custom" ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (!AppInfo.CanUpdate) { UpdateStatus.Text = Loc.L("UpdNotConfigured"); return; }
+            CheckUpdateButton.IsEnabled = false;
+            UpdateStatus.Text = Loc.L("UpdChecking");
+            try
+            {
+                var info = await UpdateService.CheckAsync();
+                S.LastUpdateCheck = DateTime.Now;
+                if (info == null) { UpdateStatus.Text = Loc.L("UpdLatest"); return; }
+                UpdateStatus.Text = Loc.F("UpdAvailable", info.VersionText);
+                var w = new UpdateWindow(info) { Owner = this };
+                w.ShowDialog();
+                if (w.InstallerStarted)
+                {
+                    InstallerStarted = true;
+                    Close();
+                }
+            }
+            catch (Exception ex) { AppPaths.Log(ex); UpdateStatus.Text = Loc.F("UpdError", ex.Message); }
+            finally { CheckUpdateButton.IsEnabled = true; }
+        }
+
+        void OnClosing(object sender, CancelEventArgs e)
+        {
+            // Undo the live colour preview if the user didn't save
+            if (!_saved) ThemeManager.Apply(S.Theme, S.Accent);
+        }
+    }
+}

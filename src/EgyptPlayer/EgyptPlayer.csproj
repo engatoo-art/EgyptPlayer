@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- LibVLCSharp.WPF hosts the native video surface through WindowsFormsHost -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>EgyptPlayer</AssemblyName>
+    <RootNamespace>EgyptPlayer</RootNamespace>
+    <ApplicationIcon>Assets\EgyptPlayer.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Product>Egypt.Player</Product>
+    <AssemblyTitle>Egypt.Player</AssemblyTitle>
+    <Description>Egypt.Player - video and audio player</Description>
+    <Company>Egypt.Player</Company>
+    <Version>1.0.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- GitHub "owner/repo" used for update checks. GitHub Actions fills it automatically
+         (GITHUB_REPOSITORY); for local builds pass -p:UpdateRepo=owner/repo or use repo.txt -->
+    <UpdateRepo Condition="'$(UpdateRepo)' == ''">$(GITHUB_REPOSITORY)</UpdateRepo>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="UpdateRepo" Value="$(UpdateRepo)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Playback engine: libVLC (plays practically every audio/video format, up to 8K, with GPU decoding) -->
+    <PackageReference Include="LibVLCSharp.WPF" Version="3.*" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\EgyptPlayer.ico" />
+    <Resource Include="Assets\logo.png" />
+  </ItemGroup>
+
+</Project>
