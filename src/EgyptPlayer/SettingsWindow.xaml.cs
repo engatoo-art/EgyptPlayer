@@ -57,6 +57,8 @@ namespace EgyptPlayer
         readonly ObservableCollection<KeyRow> _keyRows = new ObservableCollection<KeyRow>();
         readonly ObservableCollection<MouseRow> _mouseRows = new ObservableCollection<MouseRow>();
         string _theme, _accent;
+        double _bar;
+        bool _ready;
         bool _saved;
 
         static readonly int[] SeekSteps = { 1, 2, 3, 5, 10, 15, 20, 30 };
@@ -67,7 +69,7 @@ namespace EgyptPlayer
         static readonly int[] SlideSteps = { 1, 2, 3, 4, 5, 8, 10, 15, 20, 30, 60 };
         static readonly string[] BarButtons =
             { "Previous", "Stop", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles",
-              "Screenshot", "Record", "Playlist", "Settings", "Fullscreen" };
+              "Screenshot", "Record", "Playlist", "Settings", "Mini", "Fullscreen" };
         readonly Dictionary<string, CheckBox> _buttonChecks = new Dictionary<string, CheckBox>();
 
         /// <summary>True when an update installer was started from the About page.</summary>
@@ -123,6 +125,10 @@ namespace EgyptPlayer
             // Appearance
             _theme = S.Theme;
             _accent = S.Accent;
+            _bar = S.BarOpacity;
+            BarOpacitySlider.Value = _bar;
+            AutoMiniChk.IsChecked = S.AutoMiniForAudio;
+            MiniTopChk.IsChecked = S.MiniOnTop;
             BuildSwatches();
             HexBox.Text = _accent;
             HexBox.TextChanged += (s, e) =>
@@ -152,6 +158,7 @@ namespace EgyptPlayer
             EngineText.Text = Loc.F("Engine", engineVersion);
 
             Nav.SelectedIndex = 0;
+            _ready = true;
         }
 
         static void FillCombo(ComboBox cb, int[] values, int current)
@@ -208,6 +215,45 @@ namespace EgyptPlayer
                 ThemePanel.Children.Add(b);
             }
 
+            SkinPanel.Children.Clear();
+            foreach (var sk in ThemeManager.Skins)
+            {
+                var skin = sk;
+                var t = ThemeManager.Get(skin.Theme);
+                ThemeManager.TryParse(skin.Accent, out var ac);
+                var bar = new Border
+                {
+                    Height = 22, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(0, 0, 7, 7),
+                    Background = new SolidColorBrush(Color.FromArgb((byte)(skin.Bar * 255), t.Panel.R, t.Panel.G, t.Panel.B)),
+                    Child = new Border { Height = 4, Margin = new Thickness(10, 0, 40, 0), CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(ac) },
+                };
+                var card = new Border
+                {
+                    Width = 128, Height = 74, CornerRadius = new CornerRadius(7),
+                    Background = new SolidColorBrush(t.Bg),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, t.Text.R, t.Text.G, t.Text.B)), BorderThickness = new Thickness(1),
+                    Child = new Grid
+                    {
+                        Children =
+                        {
+                            new TextBlock { Text = Loc.L("Skin_" + skin.Id), Foreground = new SolidColorBrush(ac), FontSize = 13, FontWeight = FontWeights.SemiBold,
+                                            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 18) },
+                            bar,
+                        }
+                    }
+                };
+                bool sel = skin.Theme == _theme && string.Equals(skin.Accent, _accent, StringComparison.OrdinalIgnoreCase) && Math.Abs(skin.Bar - _bar) < 0.01;
+                var b = new Button { Style = (Style)FindResource("SwatchButton"), Content = card, Tag = sel ? "sel" : null };
+                b.Click += (s, e) =>
+                {
+                    _theme = skin.Theme; _accent = skin.Accent; _bar = skin.Bar;
+                    _ready = false; BarOpacitySlider.Value = _bar; _ready = true;
+                    HexBox.Text = _accent;
+                    Preview();
+                };
+                SkinPanel.Children.Add(b);
+            }
+
             AccentPanel.Children.Clear();
             foreach (var hex in ThemeManager.Accents)
             {
@@ -227,8 +273,15 @@ namespace EgyptPlayer
 
         void Preview()
         {
-            ThemeManager.Apply(_theme, _accent);
+            ThemeManager.Apply(_theme, _accent, _bar);
             BuildSwatches();
+        }
+
+        void BarOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!_ready) return;
+            _bar = Math.Round(e.NewValue, 2);
+            ThemeManager.Apply(_theme, _accent, _bar);
         }
 
         void ApplyHex_Click(object sender, RoutedEventArgs e)
@@ -411,6 +464,9 @@ namespace EgyptPlayer
 
             S.Theme = _theme;
             S.Accent = _accent;
+            S.BarOpacity = _bar;
+            S.AutoMiniForAudio = AutoMiniChk.IsChecked == true;
+            S.MiniOnTop = MiniTopChk.IsChecked == true;
 
             S.KeyBindings = _keyRows.ToDictionary(
                 r => r.Action.ToString(),

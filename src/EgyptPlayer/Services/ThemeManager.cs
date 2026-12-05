@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -36,6 +37,20 @@ namespace EgyptPlayer.Services
             "#D4AF37", "#E53935", "#1E88E5", "#43A047", "#FB8C00", "#8E24AA", "#00ACC1", "#D81B60", "#9E9E9E"
         };
 
+        /// <summary>Ready-made looks: background + accent colour + how see-through the control bar is.</summary>
+        public static readonly (string Id, string Theme, string Accent, double Bar)[] Skins =
+        {
+            ("EgyptGold", "Black", "#D4AF37", 0.88),
+            ("Pharaoh", "Desert", "#E0A040", 0.92),
+            ("Nile", "Nile", "#26C6DA", 0.85),
+            ("Neon", "Black", "#00E5FF", 0.65),
+            ("Glass", "Graphite", "#FFFFFF", 0.5),
+            ("Royal", "Midnight", "#B388FF", 0.85),
+            ("Ruby", "Black", "#E53935", 0.85),
+            ("Forest", "Nile", "#66BB6A", 0.88),
+            ("Daylight", "Light", "#1E88E5", 0.92),
+        };
+
         public static ThemeDef Current { get; private set; } = Themes[0];
 
         public static ThemeDef Get(string id) => Themes.FirstOrDefault(t => t.Id == id) ?? Themes[0];
@@ -52,7 +67,9 @@ namespace EgyptPlayer.Services
 
         static Color A(Color c, byte a) => Color.FromArgb(a, c.R, c.G, c.B);
 
-        public static void Apply(string themeId, string accentHex)
+        public static void Apply(string themeId, string accentHex) => Apply(themeId, accentHex, App.Settings?.BarOpacity ?? 0.88);
+
+        public static void Apply(string themeId, string accentHex, double barOpacity)
         {
             var t = Get(themeId);
             if (!TryParse(accentHex, out var accent)) accent = C(DefaultAccent);
@@ -63,7 +80,7 @@ namespace EgyptPlayer.Services
 
             Set("BgBrush", t.Bg);
             Set("PanelBrush", t.Panel);
-            Set("BarBrush", A(t.Panel, 0xE0));
+            Set("BarBrush", A(t.Panel, (byte)Math.Round(Math.Clamp(barOpacity, 0.4, 1.0) * 255)));
             Set("TextBrush", t.Text);
             Set("SubTextBrush", t.SubText);
             Set("AccentBrush", accent);

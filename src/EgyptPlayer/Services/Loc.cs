@@ -262,6 +262,26 @@ namespace EgyptPlayer.Services
             ["Vis_Scope"] = new[] { "Oscilloscope (sound wave)", "موجة الصوت", "Oscilloscope (onde)" },
             ["Vis_None"] = new[] { "Album cover only", "صورة الألبوم بس", "Pochette seulement" },
 
+
+            // ---------- 1.0.4 ----------
+            ["MiniEnter"] = new[] { "Mini player", "المشغل المصغّر", "Mini lecteur" },
+            ["MiniExit"] = new[] { "Back to the big window", "الرجوع للنافذة الكبيرة", "Revenir à la grande fenêtre" },
+            ["Act_ToggleMini"] = new[] { "Mini player on / off", "المشغل المصغّر / الكبير", "Mini lecteur on / off" },
+            ["Btn_Mini"] = new[] { "Mini player", "المشغل المصغّر", "Mini lecteur" },
+            ["AutoMiniForAudio"] = new[] { "Switch to the mini player when a music file plays", "التحويل للمشغل المصغّر تلقائيًا عند تشغيل ملف صوت", "Passer en mini lecteur pour la musique" },
+            ["MiniOnTop"] = new[] { "Keep the mini player above other windows", "المشغل المصغّر يفضل فوق كل النوافذ", "Garder le mini lecteur au premier plan" },
+            ["Skins"] = new[] { "Skins (ready-made looks)", "السكنات (أشكال جاهزة)", "Skins (styles prêts à l'emploi)" },
+            ["BarOpacity"] = new[] { "Control bar transparency", "شفافية شريط التحكم", "Transparence de la barre de commandes" },
+            ["Skin_EgyptGold"] = new[] { "Egypt Gold", "ذهب مصر", "Or d'Égypte" },
+            ["Skin_Pharaoh"] = new[] { "Pharaoh", "فرعوني", "Pharaon" },
+            ["Skin_Nile"] = new[] { "Nile", "النيل", "Nil" },
+            ["Skin_Neon"] = new[] { "Neon", "نيون", "Néon" },
+            ["Skin_Glass"] = new[] { "Glass", "زجاجي", "Verre" },
+            ["Skin_Royal"] = new[] { "Royal", "ملكي", "Royal" },
+            ["Skin_Ruby"] = new[] { "Ruby", "ياقوتي", "Rubis" },
+            ["Skin_Forest"] = new[] { "Forest", "أخضر", "Forêt" },
+            ["Skin_Daylight"] = new[] { "Daylight", "نهاري", "Jour" },
+
             // ---------- Themes ----------
             ["Theme_Black"] = new[] { "Black", "أسود", "Noir" },
             ["Theme_Midnight"] = new[] { "Midnight blue", "أزرق ليلي", "Bleu nuit" },

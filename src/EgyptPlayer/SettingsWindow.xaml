@@ -165,6 +165,8 @@
                         <ComboBoxItem Tag="Normal" Content="{Binding [Frame_Normal], Source={x:Static svc:Loc.Instance}}" />
                         <ComboBoxItem Tag="Borderless" Content="{Binding [Frame_Borderless], Source={x:Static svc:Loc.Instance}}" />
                     </ComboBox>
+                    <CheckBox x:Name="AutoMiniChk" Content="{Binding [AutoMiniForAudio], Source={x:Static svc:Loc.Instance}}" />
+                    <CheckBox x:Name="MiniTopChk" Content="{Binding [MiniOnTop], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="DragChk" Content="{Binding [DragToMove], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="OsdChk" Content="{Binding [ShowOsd], Source={x:Static svc:Loc.Instance}}" Margin="0,6,0,16" />
 
@@ -200,10 +202,15 @@
                 <!-- ===== Appearance ===== -->
                 <StackPanel x:Name="PageAppearance" Visibility="Collapsed">
                     <TextBlock Text="{Binding [Appearance], Source={x:Static svc:Loc.Instance}}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,18" />
+                    <TextBlock Text="{Binding [Skins], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,10" />
+                    <WrapPanel x:Name="SkinPanel" Margin="0,0,0,18" />
                     <TextBlock Text="{Binding [Theme], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,10" />
                     <WrapPanel x:Name="ThemePanel" Margin="0,0,0,18" />
                     <TextBlock Text="{Binding [AccentColor], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,10" />
                     <WrapPanel x:Name="AccentPanel" Margin="0,0,0,14" />
+                    <TextBlock Text="{Binding [BarOpacity], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <Slider x:Name="BarOpacitySlider" Style="{StaticResource ModernSlider}" Width="300" HorizontalAlignment="Left"
+                            Minimum="0.4" Maximum="1" Margin="0,0,0,18" ValueChanged="BarOpacity_Changed" />
                     <TextBlock Text="{Binding [CustomColor], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                     <StackPanel Orientation="Horizontal">
                         <TextBox x:Name="HexBox" Width="150" FlowDirection="LeftToRight" />

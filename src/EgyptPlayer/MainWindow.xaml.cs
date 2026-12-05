@@ -32,7 +32,13 @@ namespace EgyptPlayer
         static AppSettings S => App.Settings;
 
         readonly LibVLC _libVLC;
-        readonly VlcPlayer _mp;
+        VlcPlayer _mp;                 // the player in use right now (main or visualization)
+        readonly VlcPlayer _mpMain;
+        LibVLC _libVis;                // separate engine for music visualizations (Spectrum, Goom…)
+        VlcPlayer _mpVis;
+        string _visKind;
+        readonly List<string> _baseOpts;
+        long _pendingResumeMs;
         VlcMedia _media;
 
         public ObservableCollection<PlaylistItem> Playlist { get; } = new ObservableCollection<PlaylistItem>();
@@ -58,6 +64,11 @@ namespace EgyptPlayer
         bool _startFullscreen, _maybeDrag;
         DateTime _lastActivity = DateTime.Now, _lastOverPlaylist = DateTime.Now;
         Rect _prevBounds;                           // window size before full screen
+        bool _mini;                                 // small "mini player" window
+        Rect _preMiniBounds;
+        WindowState _preMiniState;
+        WindowStyle _preMiniStyle;
+        double _preMinW, _preMinH;
         bool _visualizing;                          // music file shown with a visualization
         readonly DispatcherTimer _updateTimer;
         DateTime _lastFullscreenToggle = DateTime.MinValue;
@@ -84,16 +95,15 @@ namespace EgyptPlayer
             _volume = S.RememberVolume ? S.Volume : 80;
             _muted = S.RememberVolume && S.Muted;
 
-            var opts = new List<string>
+            _baseOpts = new List<string>
             {
                 "--no-video-title-show",   // no file name drawn over the video
                 "--no-snapshot-preview",
                 S.HardwareDecoding ? "--avcodec-hw=any" : "--avcodec-hw=none",
             };
-            _libVLC = new LibVLC(opts.ToArray());
-            _mp = new VlcPlayer(_libVLC) { EnableKeyInput = false, EnableMouseInput = false };
-            _mp.EndReached += (s, e) => Dispatcher.BeginInvoke(new Action(OnEndReached));
-            _mp.EncounteredError += (s, e) => Dispatcher.BeginInvoke(new Action(OnPlayError));
+            _libVLC = new LibVLC(_baseOpts.ToArray());
+            _mpMain = CreatePlayer(_libVLC);
+            _mp = _mpMain;
 
             _uiTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
             _uiTimer.Tick += UiTick;
@@ -175,8 +185,8 @@ namespace EgyptPlayer
             S.ShowRemaining = _showRemaining;
             S.Save();
             NativeMethods.KeepAwake(false);
-            var mp = _mp;
-            try { Task.Run(() => { try { mp.Stop(); } catch { } }).Wait(1500); } catch { }
+            var players = new[] { _mpMain, _mpVis };
+            try { Task.Run(() => { foreach (var p in players) try { p?.Stop(); } catch { } }).Wait(2000); } catch { }
         }
 
         // =====================================================================
@@ -307,12 +317,24 @@ namespace EgyptPlayer
             var path = _current.FullPath;
             if (MediaFormats.IsImage(path)) { ShowImage(path); return; }
             ExitImageMode();
+
+            // Music with a visualization plays on its own engine; everything else on the main one
+            bool wantVisual = MediaFormats.IsAudio(path) && S.AudioVisual != "None";
+            VlcPlayer player = _mpMain;
+            LibVLC engine = _libVLC;
+            if (wantVisual)
+            {
+                try { player = GetVisualPlayer(); engine = _libVis; }
+                catch (Exception ex) { AppPaths.Log(ex); wantVisual = false; }
+            }
+            SwitchPlayer(player);
+
             var old = _media;
             try
             {
                 _media = MediaFormats.IsUrl(path)
-                    ? new VlcMedia(_libVLC, new Uri(path))
-                    : new VlcMedia(_libVLC, path, FromType.FromPath);
+                    ? new VlcMedia(engine, new Uri(path))
+                    : new VlcMedia(engine, path, FromType.FromPath);
             }
             catch (Exception ex)
             {
@@ -326,23 +348,14 @@ namespace EgyptPlayer
             {
                 resume = entry.PositionMs;
                 resumeLen = entry.LengthMs;
-                _media.AddOption(":start-time=" + (resume / 1000.0).ToString("0.###", CultureInfo.InvariantCulture));
             }
+            // Jump there once playback has started (":start-time" used to block seeking back before that point)
+            _pendingResumeMs = resume;
 
             _hasVideo = !MediaFormats.IsAudio(path);
             _videoChecked = false;
-            _visualizing = !_hasVideo && S.AudioVisual != "None";
-            if (_visualizing)
-            {
-                switch (S.AudioVisual)
-                {
-                    case "Spectrum": _media.AddOption(":audio-visual=visual"); _media.AddOption(":effect-list=spectrum"); break;
-                    case "Scope": _media.AddOption(":audio-visual=visual"); _media.AddOption(":effect-list=scope"); break;
-                    case "Spectrum3D": _media.AddOption(":audio-visual=glspectrum"); break;
-                    case "Goom": _media.AddOption(":audio-visual=goom"); break;
-                    case "ProjectM": _media.AddOption(":audio-visual=projectm"); break;
-                }
-            }
+            _visualizing = wantVisual;
+            if (S.AutoMiniForAudio && MediaFormats.IsAudio(path) && !_isFullscreen && !_mini) Dispatcher.BeginInvoke(new Action(EnterMini));
             _opening = true;
             _playStarted = DateTime.Now;
             AudioArt.Source = null;
@@ -359,6 +372,54 @@ namespace EgyptPlayer
             if (resume > 0) ShowOsd(Loc.F("ResumedFrom", Fmt(resume, resumeLen >= 3600000)));
             _lastActivity = DateTime.Now.AddSeconds(2);   // show the name for a moment
             RefreshVisualState();
+        }
+
+        VlcPlayer CreatePlayer(LibVLC engine)
+        {
+            var p = new VlcPlayer(engine) { EnableKeyInput = false, EnableMouseInput = false };
+            // events of a player that is no longer in use are ignored
+            p.EndReached += (s, e) => Dispatcher.BeginInvoke(new Action(() => { if (s == _mp) OnEndReached(); }));
+            p.EncounteredError += (s, e) => Dispatcher.BeginInvoke(new Action(() => { if (s == _mp) OnPlayError(); }));
+            return p;
+        }
+
+        /// <summary>
+        /// Visualizations are an audio-output setting of the engine, so they need their own libVLC instance
+        /// (passing them per file does nothing). Rebuilt when the user picks another visualization.
+        /// </summary>
+        VlcPlayer GetVisualPlayer()
+        {
+            if (_mpVis != null && _visKind == S.AudioVisual) return _mpVis;
+            if (_mpVis != null)
+            {
+                var oldP = _mpVis; var oldL = _libVis;
+                if (_mp == oldP) SwitchPlayer(_mpMain);
+                _mpVis = null; _libVis = null;
+                Task.Run(() => { try { oldP.Stop(); oldP.Dispose(); oldL.Dispose(); } catch { } });
+            }
+            var opts = new List<string>(_baseOpts);
+            switch (S.AudioVisual)
+            {
+                case "Spectrum": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=spectrum"); break;
+                case "Scope": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=scope"); break;
+                case "Spectrum3D": opts.Add("--audio-visual=glspectrum"); break;
+                case "Goom": opts.Add("--audio-visual=goom"); break;
+                case "ProjectM": opts.Add("--audio-visual=projectm"); break;
+            }
+            _libVis = new LibVLC(opts.ToArray());
+            _mpVis = CreatePlayer(_libVis);
+            _visKind = S.AudioVisual;
+            return _mpVis;
+        }
+
+        void SwitchPlayer(VlcPlayer player)
+        {
+            if (player == _mp) return;
+            var old = _mp;
+            try { if (old.IsPlaying || old.State == VLCState.Paused) old.Stop(); } catch { }
+            _mp = player;
+            VideoView.MediaPlayer = player;
+            PushVolume();
         }
 
         void OnEndReached()
@@ -465,7 +526,10 @@ namespace EgyptPlayer
         {
             if (!_mp.IsSeekable) return;
             long len = _mp.Length;
-            long t = _mp.Time + seconds * 1000L;
+            long now = _mp.Time;
+            if (now < 0) now = (long)SeekBar.Value;
+            _pendingResumeMs = 0;
+            long t = now + seconds * 1000L;
             if (len > 0) t = Math.Min(t, len - 1000);
             t = Math.Max(0, t);
             _mp.Time = t;
@@ -559,13 +623,14 @@ namespace EgyptPlayer
         static bool IsToggleAction(PlayerAction a) =>
             a == PlayerAction.ToggleFullscreen || a == PlayerAction.PlayPause || a == PlayerAction.Mute ||
             a == PlayerAction.TogglePlaylist || a == PlayerAction.RecordClip || a == PlayerAction.Screenshot ||
-            a == PlayerAction.ToggleOnTop || a == PlayerAction.Stop || a == PlayerAction.ExitFullscreen ||
+            a == PlayerAction.ToggleOnTop || a == PlayerAction.ToggleMini || a == PlayerAction.Stop || a == PlayerAction.ExitFullscreen ||
             a == PlayerAction.OpenFile || a == PlayerAction.OpenFolder || a == PlayerAction.Settings ||
             a == PlayerAction.SearchSubtitles || a == PlayerAction.ContextMenu || a == PlayerAction.Exit;
 
         void EnterFullscreen()
         {
             if (_isFullscreen) return;
+            if (_mini) ExitMini();
             var mon = NativeMethods.MonitorBounds(this);      // the monitor the window is on now
             if (mon == null) return;
             _prevState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
@@ -582,7 +647,12 @@ namespace EgyptPlayer
             if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
             var r = mon.Value;
             Left = r.Left; Top = r.Top; Width = r.Width; Height = r.Height;
-            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => NativeMethods.Cloak(this, false)));
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                NativeMethods.Cloak(this, false);
+                Topmost = true;      // above the taskbar
+                Activate();
+            }));
 
             FullscreenButton.Content = GUnfull;
             UpdateWindowButtons();
@@ -648,6 +718,7 @@ namespace EgyptPlayer
                     case PlayerAction.Screenshot: TakeScreenshot(); break;
                     case PlayerAction.SearchSubtitles: OpenSubtitleSearch(); break;
                     case PlayerAction.ToggleOnTop: CycleOnTop(); break;
+                    case PlayerAction.ToggleMini: ToggleMini(); break;
                     case PlayerAction.Settings: OpenSettings(); break;
                     case PlayerAction.ContextMenu: ShowContextMenu(); break;
                     case PlayerAction.Exit: Close(); break;
@@ -803,12 +874,12 @@ namespace EgyptPlayer
 
             // Mouse rests on the right edge (middle part only, so the window's close/minimize
             // buttons and the corners stay easy to reach) → show the playlist
-            if (!_playlistVisible && IsOnRightEdge(p)) ShowPlaylist(true);
+            if (!_playlistVisible && !_mini && IsOnRightEdge(p)) ShowPlaylist(true);
         }
 
         void UpdateWindowButtons()
         {
-            WinButtons.Visibility = _isFullscreen || S.WindowFrame == "Borderless" ? Visibility.Visible : Visibility.Collapsed;
+            WinButtons.Visibility = _isFullscreen || _mini || S.WindowFrame == "Borderless" ? Visibility.Visible : Visibility.Collapsed;
             bool big = _isFullscreen || WindowState == WindowState.Maximized;
             WinMaxBtn.Content = big ? "\uE923" : "\uE922";
             WinMaxBtn.ToolTip = Loc.L(_isFullscreen ? "ExitFullscreenTip" : big ? "WinRestore" : "WinMaximize");
@@ -820,6 +891,7 @@ namespace EgyptPlayer
         void WinMax_Click(object sender, RoutedEventArgs e)
         {
             if (_isFullscreen) ExitFullscreen();
+            else if (_mini) ExitMini();
             else WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             UpdateWindowButtons();
         }
@@ -854,6 +926,12 @@ namespace EgyptPlayer
             }
 
             long len = _mp.Length, t = _mp.Time;
+
+            if (_pendingResumeMs > 0 && st == VLCState.Playing && len > 0 && _mp.IsSeekable)
+            {
+                if (_pendingResumeMs < len - 5000) _mp.Time = _pendingResumeMs;
+                _pendingResumeMs = 0;
+            }
 
             if (_userSeeking && Mouse.LeftButton == MouseButtonState.Released)
             {
@@ -893,7 +971,7 @@ namespace EgyptPlayer
                           || UpdateBanner.IsMouseOver || _menuOpen || _userSeeking || _dialogOpen;
             if (overUi) _lastActivity = now;
             bool contentShowing = (st == VLCState.Playing && (_hasVideo || _visualizing)) || (_imageMode && !_slidePaused);
-            bool wantControls = !contentShowing || (now - _lastActivity).TotalSeconds < S.AutoHideSeconds;
+            bool wantControls = _mini || !contentShowing || (now - _lastActivity).TotalSeconds < S.AutoHideSeconds;
             if (wantControls && !_controlsVisible) ShowControls();
             else if (!wantControls && _controlsVisible) HideControls();
 
@@ -920,7 +998,7 @@ namespace EgyptPlayer
             var st = _mp.State;
             bool active = IsActiveState(st) || _opening || _imageMode;
             WelcomePanel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
-            AudioPanel.Visibility = active && !_hasVideo && !_imageMode && !_visualizing ? Visibility.Visible : Visibility.Collapsed;
+            AudioPanel.Visibility = active && !_hasVideo && !_imageMode && !_visualizing && !_mini ? Visibility.Visible : Visibility.Collapsed;
             bool playing = _imageMode ? !_slidePaused : st == VLCState.Playing;
             UpdateTopBar(active);
             PlayPauseButton.Content = playing ? GPause : GPlay;
@@ -1249,6 +1327,7 @@ namespace EgyptPlayer
 
             m.Items.Add(new Separator());
             m.Items.Add(MI(Loc.L("Fullscreen"), PlayerAction.ToggleFullscreen));
+            m.Items.Add(MI(Loc.L(_mini ? "MiniExit" : "MiniEnter"), PlayerAction.ToggleMini));
             m.Items.Add(MI(Loc.L("Playlist"), PlayerAction.TogglePlaylist));
             var onTop = new MenuItem { Header = Loc.L("OnTop") };
             foreach (var mode in new[] { "Never", "Playing", "Always" })
@@ -1280,8 +1359,8 @@ namespace EgyptPlayer
 
         void UpdateTopBar(bool active)
         {
-            bool showTitle = S.ShowTopTitle && active && _current != null;
-            bool needButtons = _isFullscreen || S.WindowFrame == "Borderless";   // compact mode has no title bar
+            bool showTitle = S.ShowTopTitle && active && _current != null && !_mini;
+            bool needButtons = _isFullscreen || _mini || S.WindowFrame == "Borderless";   // no title bar in these modes
             TopBar.Visibility = showTitle || needButtons ? Visibility.Visible : Visibility.Collapsed;
             TopTitleText.Visibility = showTitle ? Visibility.Visible : Visibility.Hidden;
             if (!showTitle) return;
@@ -1413,12 +1492,77 @@ namespace EgyptPlayer
         }
 
         // =====================================================================
+        //  Mini player (small window with just the controls — handy for music)
+        // =====================================================================
+
+        void ToggleMini() { if (_mini) ExitMini(); else EnterMini(); }
+
+        void EnterMini()
+        {
+            if (_mini) return;
+            if (_isFullscreen) ExitFullscreen();
+            _preMiniState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+            _preMiniBounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            _preMiniStyle = WindowStyle;
+            _preMinW = MinWidth; _preMinH = MinHeight;
+            _mini = true;
+            HidePlaylist();
+
+            NativeMethods.Cloak(this, true);
+            if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+            WindowStyle = WindowStyle.None;
+            MinWidth = 380; MinHeight = 120;
+            bool audio = _current != null && (MediaFormats.IsAudio(_current.FullPath) && !_visualizing);
+            Width = 660;
+            Height = audio ? 140 : 380;
+            var wa = SystemParameters.WorkArea;
+            Left = wa.Right - Width - 16;
+            Top = wa.Bottom - Height - 16;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => NativeMethods.Cloak(this, false)));
+
+            MiniBtn.Content = "\uE92D";
+            ApplyButtonVisibility();
+            UpdateWindowButtons();
+            ApplyTopmost();
+            ShowControls();
+            RefreshVisualState();
+        }
+
+        void ExitMini()
+        {
+            if (!_mini) return;
+            _mini = false;
+            NativeMethods.Cloak(this, true);
+            WindowStyle = _preMiniStyle;
+            MinWidth = _preMinW; MinHeight = _preMinH;
+            if (!_preMiniBounds.IsEmpty && _preMiniBounds.Width > 0 && !double.IsInfinity(_preMiniBounds.Width))
+            {
+                Left = _preMiniBounds.Left; Top = _preMiniBounds.Top; Width = _preMiniBounds.Width; Height = _preMiniBounds.Height;
+            }
+            if (_preMiniState == WindowState.Maximized) WindowState = WindowState.Maximized;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => NativeMethods.Cloak(this, false)));
+            MiniBtn.Content = "\uE92C";
+            ApplyFrameStyle();
+            ApplyButtonVisibility();
+            UpdateWindowButtons();
+            ApplyTopmost();
+            RefreshVisualState();
+        }
+
+        // =====================================================================
         //  Always on top / online subtitles
         // =====================================================================
 
         void ApplyTopmost()
         {
-            bool want = S.OnTopMode == "Always" || (S.OnTopMode == "Playing" && _mp.State == VLCState.Playing);
+            // In full screen the player must be above the Windows taskbar — but only while it is the
+            // active app (the video overlay window counts), so Alt+Tab to other programs still works.
+            bool appActive = false;
+            foreach (Window w in Application.Current.Windows) if (w.IsActive) { appActive = true; break; }
+            bool want = (_isFullscreen && appActive)
+                        || (_mini && S.MiniOnTop)
+                        || S.OnTopMode == "Always"
+                        || (S.OnTopMode == "Playing" && _mp.State == VLCState.Playing);
             if (Topmost != want) Topmost = want;
         }
 
@@ -1517,6 +1661,7 @@ namespace EgyptPlayer
         {
             var style = S.WindowFrame == "Borderless" ? WindowStyle.None : WindowStyle.SingleBorderWindow;
             if (_isFullscreen) { _prevStyle = style; _prevResize = ResizeMode.CanResize; return; }
+            if (_mini) { _preMiniStyle = style; return; }
             WindowStyle = style;
             ResizeMode = ResizeMode.CanResize;
         }
@@ -1546,6 +1691,14 @@ namespace EgyptPlayer
             Set(PlaylistBtn, !hidden.Contains("Playlist"));
             Set(SettingsBtn, !hidden.Contains("Settings"));
             Set(FullscreenButton, !hidden.Contains("Fullscreen"));
+            Set(MiniBtn, !hidden.Contains("Mini"));
+            if (_mini)
+            {
+                Set(SubBtn, false); Set(OpenBtn, false); Set(SettingsBtn, false); Set(StopBtn, false);
+                Set(ShotBtn, false); Set(RecBtn, false); Set(VolDownBtn, false); Set(VolUpBtn, false); Set(VolumeText, false);
+                Set(TitleText, !hidden.Contains("Title"));
+                Set(VolumeSlider, !hidden.Contains("VolumeSlider"));
+            }
         }
 
         void RestoreLastPlacement()
@@ -1569,7 +1722,7 @@ namespace EgyptPlayer
 
         void SavePlacement()
         {
-            var r = _isFullscreen ? _prevBounds : WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+            var r = _mini ? _preMiniBounds : _isFullscreen ? _prevBounds : WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
             if (!r.IsEmpty && r.Width > 0 && !double.IsInfinity(r.Width))
             {
                 S.WinLeft = r.Left; S.WinTop = r.Top; S.WinWidth = r.Width; S.WinHeight = r.Height;
@@ -1596,6 +1749,7 @@ namespace EgyptPlayer
         void SubSearch_Click(object sender, RoutedEventArgs e) => OpenSubtitleSearch();
         void Screenshot_Click(object sender, RoutedEventArgs e) => TakeScreenshot();
         void Record_Click(object sender, RoutedEventArgs e) => ToggleRecord();
+        void Mini_Click(object sender, RoutedEventArgs e) => ToggleMini();
         void AddFiles_Click(object sender, RoutedEventArgs e) => ShowOpenFileDialog(true);
         void AddFolder_Click(object sender, RoutedEventArgs e) => ShowOpenFolderDialog(true);
         void RemoveSelected_Click(object sender, RoutedEventArgs e) => RemoveSelected();
