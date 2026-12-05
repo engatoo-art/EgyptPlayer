@@ -55,7 +55,6 @@ namespace EgyptPlayer
             Loc.Instance.SetLanguage(Settings.Language);
 
             InputMap.Rebuild();
-            LibVLCSharp.Shared.Core.Initialize();
 
             EventManager.RegisterClassHandler(typeof(Window), UIElement.PreviewKeyDownEvent, new KeyEventHandler(OnWindowPreviewKeyDown));
 

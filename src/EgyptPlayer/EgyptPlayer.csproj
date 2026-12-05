@@ -19,7 +19,7 @@
     <AssemblyTitle>Egypt.Player</AssemblyTitle>
     <Description>Egypt.Player - video and audio player</Description>
     <Company>Egypt.Player</Company>
-    <Version>1.0.4</Version>
+    <Version>1.0.5</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- GitHub "owner/repo" used for update checks. GitHub Actions fills it automatically
          (GITHUB_REPOSITORY); for local builds pass -p:UpdateRepo=owner/repo or use repo.txt -->

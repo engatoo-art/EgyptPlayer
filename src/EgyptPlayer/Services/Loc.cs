@@ -282,6 +282,8 @@ namespace EgyptPlayer.Services
             ["Skin_Forest"] = new[] { "Forest", "أخضر", "Forêt" },
             ["Skin_Daylight"] = new[] { "Daylight", "نهاري", "Jour" },
 
+            ["BuiltBy"] = new[] { "Built with the help of Eng. Osama El-Desouky — Mansoura", "تم البناء بمساعده م.أسامه الدسوقي المنصوره", "Réalisé avec l'aide de l'ing. Osama El-Desouky — Mansourah" },
+
             // ---------- Themes ----------
             ["Theme_Black"] = new[] { "Black", "أسود", "Noir" },
             ["Theme_Midnight"] = new[] { "Midnight blue", "أزرق ليلي", "Bleu nuit" },
