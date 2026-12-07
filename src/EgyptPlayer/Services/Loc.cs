@@ -284,6 +284,8 @@ namespace EgyptPlayer.Services
 
             ["BuiltBy"] = new[] { "Built with the help of Eng. Osama El-Desouky — Mansoura", "تم البناء بمساعده م.أسامه الدسوقي المنصوره", "Réalisé avec l'aide de l'ing. Osama El-Desouky — Mansourah" },
 
+            ["EngineLoading"] = new[] { "Getting the player ready…", "جارٍ تجهيز المشغل…", "Préparation du lecteur…" },
+
             // ---------- Themes ----------
             ["Theme_Black"] = new[] { "Black", "أسود", "Noir" },
             ["Theme_Midnight"] = new[] { "Midnight blue", "أزرق ليلي", "Bleu nuit" },

@@ -179,14 +179,24 @@ namespace EgyptPlayer
         /// </summary>
         async Task InitEngineAsync()
         {
+            // libVLC keeps a list of its ~300 codec plugins in "plugins.dat". If that file doesn't match the
+            // installed files, every start (and every new engine) scans all plugins again — that's slow.
+            // Once per version we ask libVLC to rebuild the list; after that starting is quick.
+            var marker = System.IO.Path.Combine(AppPaths.DataDir, $"plugins-cache-{AppInfo.VersionText}.ok");
+            bool rebuildCache = !File.Exists(marker);
             try
             {
-                var opts = _baseOpts.ToArray();
+                var opts = new List<string>(_baseOpts);
+                if (rebuildCache) opts.Add("--reset-plugins-cache");
+                var arr = opts.ToArray();
+                var plain = _baseOpts.ToArray();
                 _libVLC = await Task.Run(() =>
                 {
                     LibVLCSharp.Shared.Core.Initialize();
-                    return new LibVLC(opts);
+                    try { return new LibVLC(arr); }
+                    catch when (rebuildCache) { return new LibVLC(plain); }   // option not accepted → normal start
                 });
+                if (rebuildCache) { try { File.WriteAllText(marker, DateTime.Now.ToString("o")); } catch { } }
             }
             catch (Exception ex)
             {
@@ -203,6 +213,40 @@ namespace EgyptPlayer
 
             if (_pendingOpen.HasValue) { var po = _pendingOpen.Value; _pendingOpen = null; OpenPaths(po.Paths, po.Append); }
             else if (_startupArgs.Length > 0) OpenPaths(_startupArgs, false);
+
+            // Prepare the music-visualization engine in the background so songs start instantly
+            _ = PrewarmVisualAsync();
+        }
+
+        LibVLC _prewarmedVis;
+        string _prewarmedKind;
+
+        async Task PrewarmVisualAsync()
+        {
+            if (S.AudioVisual == "None" || _libVis != null || _prewarmedVis != null) return;
+            var kind = S.AudioVisual;
+            var opts = VisualOptions(kind);
+            try
+            {
+                var lib = await Task.Run(() => new LibVLC(opts));
+                if (_libVis == null && _prewarmedVis == null) { _prewarmedVis = lib; _prewarmedKind = kind; }
+                else lib.Dispose();
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+        }
+
+        string[] VisualOptions(string kind)
+        {
+            var opts = new List<string>(_baseOpts);
+            switch (kind)
+            {
+                case "Spectrum": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=spectrum"); break;
+                case "Scope": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=scope"); break;
+                case "Spectrum3D": opts.Add("--audio-visual=glspectrum"); break;
+                case "Goom": opts.Add("--audio-visual=goom"); break;
+                case "ProjectM": opts.Add("--audio-visual=projectm"); break;
+            }
+            return opts.ToArray();
         }
 
         void OnClosing(object sender, CancelEventArgs e)
@@ -245,7 +289,12 @@ namespace EgyptPlayer
 
         public void OpenPaths(IList<string> paths, bool append)
         {
-            if (!Ready) { _pendingOpen = (paths, append); return; }   // engine still loading — open right after
+            if (!Ready)
+            {
+                _pendingOpen = (paths, append);          // engine still loading — open right after
+                ShowOsd(Loc.L("EngineLoading"), true);
+                return;
+            }
             var items = new List<string>();
             foreach (var raw in paths)
             {
@@ -428,16 +477,17 @@ namespace EgyptPlayer
                 _mpVis = null; _libVis = null;
                 Task.Run(() => { try { oldP.Stop(); oldP.Dispose(); oldL.Dispose(); } catch { } });
             }
-            var opts = new List<string>(_baseOpts);
-            switch (S.AudioVisual)
+            if (_prewarmedVis != null && _prewarmedKind == S.AudioVisual)
             {
-                case "Spectrum": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=spectrum"); break;
-                case "Scope": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=scope"); break;
-                case "Spectrum3D": opts.Add("--audio-visual=glspectrum"); break;
-                case "Goom": opts.Add("--audio-visual=goom"); break;
-                case "ProjectM": opts.Add("--audio-visual=projectm"); break;
+                _libVis = _prewarmedVis;          // already loaded in the background
+                _prewarmedVis = null;
             }
-            _libVis = new LibVLC(opts.ToArray());
+            else
+            {
+                _prewarmedVis?.Dispose();
+                _prewarmedVis = null;
+                _libVis = new LibVLC(VisualOptions(S.AudioVisual));
+            }
             _mpVis = CreatePlayer(_libVis);
             _visKind = S.AudioVisual;
             return _mpVis;
@@ -1243,6 +1293,7 @@ namespace EgyptPlayer
             if (r == true)
             {
                 InputMap.Rebuild();
+                _ = PrewarmVisualAsync();
                 ApplyFrameStyle();
                 ApplyButtonVisibility();
                 UpdateWindowButtons();
