@@ -19,7 +19,7 @@
     <AssemblyTitle>Egypt.Player</AssemblyTitle>
     <Description>Egypt.Player - video and audio player</Description>
     <Company>Egypt.Player</Company>
-    <Version>1.3.0</Version>
+    <Version>2.0.0</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- WFAC010 / WFO0003: the per-monitor DPI settings in app.manifest are the right ones for a WPF app -->
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>

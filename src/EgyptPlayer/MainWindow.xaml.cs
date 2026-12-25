@@ -41,6 +41,9 @@ namespace EgyptPlayer
         string _visKind;
         readonly List<string> _baseOpts;
         long _pendingResumeMs;
+        // watchdog for damaged files (frozen picture / stuck opening)
+        long _stallT = -1;
+        DateTime _stallSince = DateTime.Now;
         // Seeking: libVLC needs a moment to jump, and during that moment it still reports the OLD time.
         // We remember where we asked it to go, so repeated presses add up and the bar doesn't jump back.
         long _seekTarget = -1;
@@ -107,6 +110,12 @@ namespace EgyptPlayer
                 "--no-video-title-show",   // no file name drawn over the video
                 "--no-snapshot-preview",
                 S.HardwareDecoding ? "--avcodec-hw=any" : "--avcodec-hw=none",
+                // Damaged / half-downloaded files: keep playing instead of stopping or freezing
+                "--avi-index=3",                    // rebuild a broken AVI index silently (seeking works)
+                "--avcodec-error-resilience=1",     // conceal broken frames
+                "--avcodec-workaround-bugs=1",      // work around badly encoded files
+                "--avcodec-threads=0",              // use all CPU cores when decoding in software
+                "--no-metadata-network-access",     // never wait for the internet to read song tags / art
             };
 
 
@@ -652,6 +661,42 @@ namespace EgyptPlayer
             ShowOsd((seconds > 0 ? "» " : "« ") + Fmt(t, h) + " / " + Fmt(len, h));
         }
 
+        /// <summary>
+        /// Damaged or half-downloaded files must never leave the player frozen:
+        /// - stuck while opening for 20 s → treated as unplayable, the next file starts;
+        /// - picture/time frozen for 6 s while "playing" → jump 2 s ahead past the broken part;
+        /// - frozen right at the end (broken tail) → treated as finished.
+        /// </summary>
+        void WatchDamagedFile(VLCState st, long len, long t)
+        {
+            if (_current == null || MediaFormats.IsUrl(_current.FullPath) || _imageMode) { _stallT = -1; return; }
+
+            if (st == VLCState.Opening && _playStarted != DateTime.MinValue && (DateTime.Now - _playStarted).TotalSeconds > 20)
+            {
+                _playStarted = DateTime.MinValue;
+                try { _mp.Stop(); } catch (Exception ex) { AppPaths.Log(ex); }
+                OnPlayError();
+                return;
+            }
+
+            if (st != VLCState.Playing || len <= 0 || !_mp.IsSeekable || _userSeeking || _seekTarget >= 0)
+            {
+                _stallT = -1;
+                _stallSince = DateTime.Now;
+                return;
+            }
+            if (t != _stallT) { _stallT = t; _stallSince = DateTime.Now; return; }
+            if ((DateTime.Now - _stallSince).TotalSeconds < 6) return;
+
+            _stallSince = DateTime.Now;
+            if (t < len - 3000)
+            {
+                SeekTo(t + 2000);
+                ShowOsd(Loc.L("SkippedDamaged"));
+            }
+            else OnEndReached();
+        }
+
         /// <summary>The current position — or, right after a jump, the position we are jumping to.</summary>
         long CurrentTime()
         {
@@ -1059,6 +1104,7 @@ namespace EgyptPlayer
             }
 
             long len = _mp.Length, t = _mp.Time;
+            WatchDamagedFile(st, len, t);
 
             if (_pendingResumeMs > 0 && st == VLCState.Playing && len > 0 && _mp.IsSeekable)
             {
