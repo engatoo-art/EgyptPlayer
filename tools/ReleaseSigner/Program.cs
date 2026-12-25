@@ -93,7 +93,12 @@ static class Program
         catch (CryptographicException) { Error("Wrong password or damaged file / الباسورد غلط أو الملف بايظ"); return 1; }
         var pub = Convert.ToBase64String(ec.ExportSubjectPublicKeyInfo());
         var keys = ReadKeys(repo);
-        if (!keys.Contains(pub))
+        if (keys.Count == 0)
+        {
+            // fresh copy of the code on a new PC: put the lock (public key) back into the player
+            WriteKeys(repo, new List<string> { pub });
+        }
+        else if (!keys.Contains(pub))
         {
             Error("This backup does not match the key inside the player. / النسخة دي مش بتاعة مفتاح البرنامج.");
             return 1;
