@@ -37,6 +37,8 @@ ShowLanguageDialog=yes
 UsePreviousLanguage=no
 ChangesAssociations=yes
 CloseApplications=yes
+; .NET 10 needs Windows 10 or newer — older Windows gets a clear message instead of a crash
+MinVersion=10.0
 
 [Languages]
 Name: "arabic";  MessagesFile: "compiler:Languages\Arabic.isl"
@@ -53,6 +55,9 @@ french.PlayerLangTitle=Langue du lecteur
 english.PlayerLangDesc=Choose the display language of Egypt.Player
 arabic.PlayerLangDesc=اختر لغة واجهة Egypt.Player
 french.PlayerLangDesc=Choisissez la langue d'affichage d'Egypt.Player
+english.PrepEngine=Preparing the playback engine (one time only)…
+arabic.PrepEngine=جارٍ تجهيز محرك التشغيل (مرة واحدة بس)…
+french.PrepEngine=Préparation du moteur de lecture (une seule fois)…
 english.PlayerLangSub=You can change it any time from Settings.
 arabic.PlayerLangSub=يمكنك تغييرها في أي وقت من الإعدادات.
 french.PlayerLangSub=Vous pourrez la changer à tout moment dans les Paramètres.
@@ -60,6 +65,10 @@ french.PlayerLangSub=Vous pourrez la changer à tout moment dans les Paramètres
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "assoc"; Description: "{cm:AssocTask}"
+
+[InstallDelete]
+; Start every update with a clean engine folder (no old codec plugins left behind)
+Type: filesandordirs; Name: "{app}\libvlc"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -74,10 +83,17 @@ Root: HKCU; Subkey: "Software\EgyptPlayer"; ValueType: string; ValueName: "Langu
 Root: HKCU; Subkey: "Software\EgyptPlayer"; ValueType: dword; ValueName: "LanguagePending"; ValueData: "1"; Flags: uninsdeletevalue; Check: not WizardSilent
 
 [Run]
+; Build libVLC's plugin list once, so the first video/song starts quickly
+Filename: "{app}\{#MyAppExe}"; Parameters: "--build-plugin-cache"; StatusMsg: "{cm:PrepEngine}"; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExe}"; Parameters: "--register-assoc"; Flags: runhidden waituntilterminated; Tasks: assoc
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,Egypt.Player}"; Flags: nowait postinstall skipifsilent
 ; After an automatic (silent) update, reopen the player
 Filename: "{app}\{#MyAppExe}"; Flags: nowait; Check: WizardSilent
+
+[UninstallDelete]
+; Created after installation (plugin list), so the uninstaller must remove it explicitly
+Type: files; Name: "{app}\libvlc\win-x64\plugins\plugins.dat"
+Type: dirifempty; Name: "{app}\libvlc\win-x64\plugins"
 
 [UninstallRun]
 Filename: "{app}\{#MyAppExe}"; Parameters: "--unregister-assoc"; Flags: runhidden waituntilterminated; RunOnceId: "UnregAssoc"
