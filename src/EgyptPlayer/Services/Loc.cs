@@ -202,7 +202,8 @@ namespace EgyptPlayer.Services
             ["CheckUpdatesNow"] = new[] { "Check for updates now", "ابحث عن تحديث الآن", "Rechercher maintenant" },
             ["UpdChecking"] = new[] { "Checking…", "جارٍ البحث عن تحديث…", "Recherche…" },
             ["UpdLatest"] = new[] { "You have the latest version.", "عندك أحدث إصدار.", "Vous avez la dernière version." },
-            ["UpdNotConfigured"] = new[] { "Updates work in versions built by GitHub Actions (the repository is set automatically).", "التحديثات بتشتغل في النسخة اللي بيبنيها GitHub Actions (اسم المستودع بيتحط تلقائيًا).", "Les mises à jour fonctionnent dans les versions compilées par GitHub Actions (le dépôt est défini automatiquement)." },
+            ["UpdNotConfigured"] = new[] { "Updates are not set up in this copy (no update key).", "التحديثات مش متفعّلة في النسخة دي (مفيش مفتاح تحديث).", "Les mises à jour ne sont pas configurées dans cette copie (pas de clé)." },
+            ["UpdBadSignature"] = new[] { "the update file is not signed by Egypt.Player — it was ignored for your safety.", "ملف التحديث مش موقّع من Egypt.Player — اتجاهل عشان أمانك.", "le fichier de mise à jour n'est pas signé par Egypt.Player — ignoré pour votre sécurité." },
             ["UpdAvailable"] = new[] { "Egypt.Player {0} is available", "متاح إصدار جديد: Egypt.Player {0}", "Egypt.Player {0} est disponible" },
             ["UpdTitle"] = new[] { "New version available", "يوجد تحديث جديد", "Nouvelle version disponible" },
             ["UpdCurrent"] = new[] { "Your version: {0}", "إصدارك الحالي: {0}", "Votre version : {0}" },
@@ -213,6 +214,8 @@ namespace EgyptPlayer.Services
             ["UpdDownloading"] = new[] { "Downloading… {0}%", "جارٍ التحميل… {0}%", "Téléchargement… {0} %" },
             ["UpdStarting"] = new[] { "Installing — the player will close and reopen by itself.", "جارٍ التثبيت — البرنامج هيقفل ويفتح تاني لوحده.", "Installation — le lecteur va se fermer puis se rouvrir." },
             ["UpdError"] = new[] { "Update failed: {0}", "فشل التحديث: {0}", "Échec de la mise à jour : {0}" },
+            ["UpdStalled"] = new[] { "the internet connection stopped responding. Try again.", "الاتصال بالإنترنت وقف. جرّب تاني.", "la connexion Internet ne répond plus. Réessayez." },
+            ["UpdCorrupt"] = new[] { "the downloaded file is incomplete or damaged. Try again.", "الملف اللي اتحمّل ناقص أو بايظ. جرّب تاني.", "le fichier téléchargé est incomplet ou endommagé. Réessayez." },
             ["UpdOpenPage"] = new[] { "Open download page", "فتح صفحة التحميل", "Ouvrir la page de téléchargement" },
             ["UpdateNow"] = new[] { "Update", "تحديث", "Mettre à jour" },
 
@@ -282,6 +285,7 @@ namespace EgyptPlayer.Services
             ["Skin_Forest"] = new[] { "Forest", "أخضر", "Forêt" },
             ["Skin_Daylight"] = new[] { "Daylight", "نهاري", "Jour" },
 
+            ["Contact"] = new[] { "Contact / support", "للتواصل والدعم", "Contact / assistance" },
             ["BuiltBy"] = new[] { "Built with the help of Eng. Osama El-Desouky — Mansoura", "تم البناء بمساعده م.أسامه الدسوقي المنصوره", "Réalisé avec l'aide de l'ing. Osama El-Desouky — Mansourah" },
 
             ["EngineLoading"] = new[] { "Getting the player ready…", "جارٍ تجهيز المشغل…", "Préparation du lecteur…" },

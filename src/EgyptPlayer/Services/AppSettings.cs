@@ -25,9 +25,22 @@ namespace EgyptPlayer.Services
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
 
+        static readonly object LogLock = new object();
+
+        /// <summary>Writes to %AppData%\EgyptPlayer\error.log (kept small: rotated at 1 MB).</summary>
         public static void Log(Exception ex)
         {
-            try { File.AppendAllText(Path.Combine(DataDir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\r\n\r\n"); } catch { }
+            try
+            {
+                lock (LogLock)
+                {
+                    var file = Path.Combine(DataDir, "error.log");
+                    var fi = new FileInfo(file);
+                    if (fi.Exists && fi.Length > 1_000_000) File.Move(file, file + ".old", true);
+                    File.AppendAllText(file, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] v{AppInfo.VersionText} {ex}\r\n\r\n");
+                }
+            }
+            catch { }
         }
     }
 
@@ -120,11 +133,15 @@ namespace EgyptPlayer.Services
         {
             get
             {
-                var d = string.IsNullOrWhiteSpace(CaptureFolder)
-                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player")
-                    : CaptureFolder;
-                Directory.CreateDirectory(d);
-                return d;
+                var fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Egypt.Player");
+                if (!string.IsNullOrWhiteSpace(CaptureFolder))
+                {
+                    // the chosen folder may be gone (unplugged USB drive, deleted folder…) → use Pictures instead
+                    try { Directory.CreateDirectory(CaptureFolder); return CaptureFolder; }
+                    catch (Exception ex) { AppPaths.Log(ex); }
+                }
+                Directory.CreateDirectory(fallback);
+                return fallback;
             }
         }
 

@@ -4,6 +4,9 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
+// Windows DLLs used through P/Invoke are only ever loaded from System32 (never from the app or current folder)
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace EgyptPlayer.Services
 {
     internal static class NativeMethods
@@ -50,6 +53,23 @@ namespace EgyptPlayer.Services
                 var tl = m.Transform(new Point(mi.rcMonitor.Left, mi.rcMonitor.Top));
                 var br = m.Transform(new Point(mi.rcMonitor.Right, mi.rcMonitor.Bottom));
                 return new Rect(tl, br);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Work area (screen minus the taskbar, in WPF units) of the monitor the window is on.</summary>
+        public static Rect? WorkArea(Window w)
+        {
+            try
+            {
+                var hwnd = new WindowInteropHelper(w).Handle;
+                if (hwnd == IntPtr.Zero) return null;
+                var mon = MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */);
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (!GetMonitorInfo(mon, ref mi)) return null;
+                var src = PresentationSource.FromVisual(w);
+                var m = src?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+                return new Rect(m.Transform(new Point(mi.rcWork.Left, mi.rcWork.Top)), m.Transform(new Point(mi.rcWork.Right, mi.rcWork.Bottom)));
             }
             catch { return null; }
         }

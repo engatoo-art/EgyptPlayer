@@ -64,10 +64,21 @@ namespace EgyptPlayer.Services
             }
         }
 
+        /// <summary>Upper limit so dropping a whole drive (e.g. C:\) can't freeze the player.</summary>
+        public const int MaxFolderFiles = 20000;
+
         public static List<string> EnumerateFolder(string dir, bool recursive, Func<string, bool> filter = null)
         {
-            var opts = new EnumerationOptions { RecurseSubdirectories = recursive, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
-            var list = Directory.EnumerateFiles(dir, "*", opts).Where(filter ?? (Func<string, bool>)IsPlayable).ToList();
+            var opts = new EnumerationOptions
+            {
+                RecurseSubdirectories = recursive,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.System | FileAttributes.Hidden,
+                MaxRecursionDepth = 16,
+            };
+            List<string> list;
+            try { list = Directory.EnumerateFiles(dir, "*", opts).Where(filter ?? (Func<string, bool>)IsPlayable).Take(MaxFolderFiles).ToList(); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { AppPaths.Log(ex); return new List<string>(); }
             list.Sort((a, b) => NativeMethods.StrCmpLogicalW(a, b));
             return list;
         }
@@ -115,6 +126,22 @@ namespace EgyptPlayer.Services
                 return arabic >= 2 && arabic * 2 >= letters ? ar : s;
             }
             catch { return s; }
+        }
+
+        /// <summary>
+        /// file:/// URI that is safe for libVLC even when the name contains #, %, spaces or Arabic letters
+        /// (new Uri(path) treats "#" as the start of a fragment and cuts the name).
+        /// </summary>
+        public static string ToFileUri(string path)
+        {
+            path = Path.GetFullPath(path);
+            if (path.StartsWith(@"\\", StringComparison.Ordinal))                       // \\server\share\...
+            {
+                var parts = path.TrimStart('\\').Split('\\');
+                return "file://" + parts[0] + "/" + string.Join("/", parts.Skip(1).Select(Uri.EscapeDataString));
+            }
+            var segs = path.Split('\\');
+            return "file:///" + segs[0] + "/" + string.Join("/", segs.Skip(1).Select(Uri.EscapeDataString));
         }
 
         public static string SubtitleFilter() =>

@@ -43,6 +43,7 @@ namespace EgyptPlayer.Services
             mp.EndReached += (s, e) => tcs.TrySetResult(true);
             mp.EncounteredError += (s, e) => tcs.TrySetResult(false);
 
+            bool ok = false;
             try
             {
                 if (!mp.Play()) throw new IOException("Cannot start recording.");
@@ -51,15 +52,17 @@ namespace EgyptPlayer.Services
                 ct.ThrowIfCancellationRequested();
                 if (finished != tcs.Task) throw new TimeoutException("Recording took too long.");
                 if (!tcs.Task.Result) throw new IOException("The video could not be copied.");
+                ok = true;
             }
             finally
             {
-                // Never stop/dispose a libVLC player from its own event thread
+                // Never stop/dispose a libVLC player from its own event thread. Cleanup always runs (no token).
                 await Task.Run(() =>
                 {
                     try { mp.Stop(); } catch { }
                     try { mp.Dispose(); media.Dispose(); } catch { }
-                });
+                }, CancellationToken.None);
+                if (!ok) { try { File.Delete(outPath); } catch { } }     // no half-written files left behind
             }
 
             var fi = new FileInfo(outPath);

@@ -28,8 +28,9 @@ namespace EgyptPlayer.Services
             try
             {
                 NativeMethods.AllowSetForegroundWindow(-1);
-                using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-                client.Connect(2500);
+                // CurrentUserOnly: only talk to a player started by the same Windows user
+                using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+                client.Connect(5000);      // the first window may still be starting
                 using var w = new StreamWriter(client, new UTF8Encoding(false));
                 foreach (var a in args)
                 {
@@ -52,13 +53,13 @@ namespace EgyptPlayer.Services
                 {
                     try
                     {
-                        using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None);
+                        using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.CurrentUserOnly);
                         server.WaitForConnection();
                         using var r = new StreamReader(server, Encoding.UTF8);
                         var list = new List<string>();
                         string line;
-                        while ((line = r.ReadLine()) != null)
-                            if (line.Length > 0) list.Add(line);
+                        while ((line = r.ReadLine()) != null && list.Count < 10000)
+                            if (line.Length > 0 && line.Length < 32768) list.Add(line);
                         onReceive(list.ToArray());
                         failures = 0;
                     }

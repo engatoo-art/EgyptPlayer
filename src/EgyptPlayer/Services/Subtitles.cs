@@ -144,11 +144,11 @@ namespace EgyptPlayer.Services
         {
             var n = Path.GetFileNameWithoutExtension(fileName ?? "");
             n = Regex.Replace(n, @"[._]+", " ");
-            var ep = Regex.Match(n, @"\bS\d{1,2}\s?E\d{1,3}\b", RegexOptions.IgnoreCase);
+            var ep = Regex.Match(n, @"\bS[0-9]{1,2}\s?E[0-9]{1,3}\b", RegexOptions.IgnoreCase);
             if (ep.Success) n = n.Substring(0, ep.Index + ep.Length);
             else
             {
-                var cut = Regex.Match(n, @"\b(19|20)\d{2}\b|\b\d{3,4}p\b|\[|\(|\b(web|webrip|web-dl|bluray|brrip|hdrip|dvdrip|x264|x265|hevc)\b", RegexOptions.IgnoreCase);
+                var cut = Regex.Match(n, @"\b(19|20)[0-9]{2}\b|\b[0-9]{3,4}p\b|\[|\(|\b(web|webrip|web-dl|bluray|brrip|hdrip|dvdrip|x264|x265|hevc)\b", RegexOptions.IgnoreCase);
                 if (cut.Success && cut.Index > 2) n = n.Substring(0, cut.Index);
             }
             return Regex.Replace(n, @"\s+", " ").Trim(' ', '-');
@@ -158,10 +158,10 @@ namespace EgyptPlayer.Services
         public static (string Title, int? Season, int? Episode) ParseQuery(string text)
         {
             text = (text ?? "").Trim();
-            var m = Regex.Match(text, @"\bS(\d{1,2})\s?E(\d{1,3})\b", RegexOptions.IgnoreCase);
+            var m = Regex.Match(text, @"\bS([0-9]{1,2})\s?E([0-9]{1,3})\b", RegexOptions.IgnoreCase);
             if (m.Success)
                 return (text.Substring(0, m.Index).Trim(' ', '-'), int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value));
-            m = Regex.Match(text, @"\b(?:season|S)\s?(\d{1,2})\b", RegexOptions.IgnoreCase);
+            m = Regex.Match(text, @"\b(?:season|S)\s?([0-9]{1,2})\b", RegexOptions.IgnoreCase);
             if (m.Success && m.Index > 0)
                 return (text.Substring(0, m.Index).Trim(' ', '-'), int.Parse(m.Groups[1].Value), null);
             return (text, null, null);
@@ -178,13 +178,24 @@ namespace EgyptPlayer.Services
 
         static HttpClient Create()
         {
-            var h = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(30) };
+            var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = DecompressionMethods.All,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(15),
+                ConnectTimeout = TimeSpan.FromSeconds(15),
+            };
+            var h = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(30),
+                MaxResponseContentBufferSize = 32 * 1024 * 1024,   // a subtitle (even zipped) is never this big
+            };
             h.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "EgyptPlayer v1.0");
             return h;
         }
 
         public static async Task<string> GetJson(HttpRequestMessage req, CancellationToken ct)
         {
+            using var _ = req;
             req.Headers.TryAddWithoutValidation("Accept", "application/json");
             using var resp = await Client.SendAsync(req, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
@@ -194,6 +205,7 @@ namespace EgyptPlayer.Services
 
         public static async Task<byte[]> GetBytes(HttpRequestMessage req, CancellationToken ct)
         {
+            using var _ = req;
             using var resp = await Client.SendAsync(req, ct);
             var data = await resp.Content.ReadAsByteArrayAsync(ct);
             if (!resp.IsSuccessStatusCode) Ensure(resp, SafeText(data));
@@ -525,7 +537,7 @@ namespace EgyptPlayer.Services
 
         static bool EpisodeMatches(string release, int? season, int episode)
         {
-            var m = Regex.Match(release ?? "", @"S(\d{1,2})\s?E(\d{1,3})", RegexOptions.IgnoreCase);
+            var m = Regex.Match(release ?? "", @"S([0-9]{1,2})\s?E([0-9]{1,3})", RegexOptions.IgnoreCase);
             if (!m.Success) return true;   // season pack or unknown → keep
             return int.Parse(m.Groups[2].Value) == episode && (!season.HasValue || int.Parse(m.Groups[1].Value) == season.Value);
         }
@@ -558,7 +570,8 @@ namespace EgyptPlayer.Services
 
             using var ms = new MemoryStream(data);
             using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
-            var entries = zip.Entries.Where(e => e.Length > 0 && Exts.Contains(Path.GetExtension(e.Name).ToLowerInvariant())).ToList();
+            var entries = zip.Entries.Where(e => e.Length > 0 && e.Length < 20 * 1024 * 1024
+                                                 && Exts.Contains(Path.GetExtension(e.Name).ToLowerInvariant())).ToList();
             if (entries.Count == 0) throw new IOException(Loc.L("SubNoArchive"));
 
             var videoTokens = SubtitleSearch.Tokens(Path.GetFileNameWithoutExtension(q.VideoPath ?? ""));
@@ -577,7 +590,7 @@ namespace EgyptPlayer.Services
 
         static bool EpisodeIn(string name, int? season, int episode)
         {
-            var m = Regex.Match(name, @"S(\d{1,2})\s?E(\d{1,3})|(\d{1,2})x(\d{2,3})", RegexOptions.IgnoreCase);
+            var m = Regex.Match(name, @"S([0-9]{1,2})\s?E([0-9]{1,3})|([0-9]{1,2})x([0-9]{2,3})", RegexOptions.IgnoreCase);
             if (!m.Success) return false;
             int s = int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[3].Value);
             int e = int.Parse(m.Groups[2].Success ? m.Groups[2].Value : m.Groups[4].Value);
@@ -587,6 +600,10 @@ namespace EgyptPlayer.Services
         /// <summary>Converts the subtitle to UTF-8 (with BOM) so Arabic shows correctly instead of strange symbols.</summary>
         public static byte[] ToUtf8(byte[] data, string lang)
         {
+            if (data == null || data.Length == 0) return data;
+            bool utf16Bom = data.Length >= 2 && ((data[0] == 0xFF && data[1] == 0xFE) || (data[0] == 0xFE && data[1] == 0xFF));
+            if (!utf16Bom && Array.IndexOf(data, (byte)0, 0, Math.Min(data.Length, 8192)) >= 0)
+                return data;                                   // binary subtitle — keep it exactly as it is
             string text;
             if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
                 text = Encoding.UTF8.GetString(data, 3, data.Length - 3);
@@ -620,6 +637,9 @@ namespace EgyptPlayer.Services
         /// <summary>Saves next to the video as "Name.ar.srt" (loads automatically next time), or in AppData if that folder is read-only.</summary>
         public static string Save(byte[] data, string subName, string videoPath, string lang)
         {
+            lang = string.IsNullOrWhiteSpace(lang) ? "sub" : lang.Trim().ToLowerInvariant();
+            foreach (var c in Path.GetInvalidFileNameChars()) lang = lang.Replace(c, '_');
+            if (lang.Length > 12) lang = lang.Substring(0, 12);
             var ext = Path.GetExtension(subName ?? "").ToLowerInvariant();
             if (!Exts.Contains(ext)) ext = ".srt";
             string baseName = MediaFormats.IsUrl(videoPath) ? "subtitle" : Path.GetFileNameWithoutExtension(videoPath);
