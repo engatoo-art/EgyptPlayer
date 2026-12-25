@@ -533,5 +533,12 @@ namespace EgyptPlayer
             // Undo the live colour preview if the user didn't save
             if (!_saved) ThemeManager.Apply(S.Theme, S.Accent);
         }
+
+        void Link_Navigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { AppPaths.Log(ex); }
+            e.Handled = true;
+        }
     }
 }

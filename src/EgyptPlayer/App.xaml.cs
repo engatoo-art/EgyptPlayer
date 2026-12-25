@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Input;
 using EgyptPlayer.Services;
@@ -14,6 +15,24 @@ namespace EgyptPlayer
         {
             base.OnStartup(e);
             var args = e.Args ?? Array.Empty<string>();
+
+            // Called by the installer right after copying the files: libVLC writes its list of ~300 codec
+            // plugins (plugins.dat), so the player and songs start fast from the very first time.
+            if (args.Length > 0 && args[0] == "--build-plugin-cache")
+            {
+                var job = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        LibVLCSharp.Shared.Core.Initialize();
+                        using var lib = new LibVLCSharp.Shared.LibVLC("--reset-plugins-cache", "--quiet");
+                    }
+                    catch (Exception ex) { AppPaths.Log(ex); }
+                });
+                job.Wait(TimeSpan.FromMinutes(3));       // never keep the installer waiting forever
+                Environment.Exit(0);
+                return;
+            }
 
             // Called by the installer / uninstaller
             if (args.Length > 0 && (args[0] == "--register-assoc" || args[0] == "--unregister-assoc"))
@@ -33,10 +52,16 @@ namespace EgyptPlayer
 
             Settings = AppSettings.Load();
 
-            if (Settings.SingleInstance && !SingleInstance.IsFirst() && SingleInstance.Send(args))
+            if (Settings.SingleInstance)
             {
-                Shutdown();
-                return;
+                if (SingleInstance.IsFirst())
+                    // Listen at once: files double-clicked while we are still starting are kept, not lost
+                    SingleInstance.StartServer(files => Dispatcher.BeginInvoke(new Action(() => DeliverExternal(files))));
+                else if (SingleInstance.Send(args))
+                {
+                    Shutdown();
+                    return;
+                }
             }
 
             ResumeStore.Load();
@@ -62,9 +87,19 @@ namespace EgyptPlayer
             MainWindow = main;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             main.Show();
+            _main = main;
+            foreach (var f in _earlyFiles) main.ReceiveExternal(f);
+            _earlyFiles.Clear();
+        }
 
-            if (Settings.SingleInstance)
-                SingleInstance.StartServer(files => main.Dispatcher.BeginInvoke(new Action(() => main.ReceiveExternal(files))));
+        static MainWindow _main;
+        static readonly List<string[]> _earlyFiles = new List<string[]>();
+
+        /// <summary>Files sent by a second launch (e.g. double-clicking another video). Runs on the UI thread.</summary>
+        static void DeliverExternal(string[] files)
+        {
+            if (_main != null) _main.ReceiveExternal(files);
+            else _earlyFiles.Add(files);            // main window not created yet
         }
 
         /// <summary>The installer writes the language picked during setup (once).</summary>

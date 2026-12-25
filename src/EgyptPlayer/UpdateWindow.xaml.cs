@@ -53,7 +53,8 @@ namespace EgyptPlayer
                 var setup = await UpdateService.DownloadAsync(_info, progress, _cts.Token);
                 StatusText.Text = Loc.L("UpdStarting");
                 // Silent update: Inno Setup closes the player, installs, then reopens it
-                Process.Start(new ProcessStartInfo(setup, "/SILENT /SP- /NOCANCEL /CLOSEAPPLICATIONS") { UseShellExecute = true });
+                // /NORESTART: never reboot the PC by surprise
+                Process.Start(new ProcessStartInfo(setup, "/SILENT /SP- /NOCANCEL /NORESTART /CLOSEAPPLICATIONS") { UseShellExecute = true });
                 InstallerStarted = true;
                 DialogResult = true;
             }

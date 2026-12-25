@@ -325,6 +325,29 @@
                     <TextBlock Text="{Binding [BuiltBy], Source={x:Static svc:Loc.Instance}}" TextWrapping="Wrap" Margin="0,10,0,0"
                                FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
 
+                    <!-- Contact -->
+                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="14,12" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="{Binding [Contact], Source={x:Static svc:Loc.Instance}}" FontWeight="SemiBold" Margin="0,0,0,6" />
+                            <TextBlock FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2">
+                                <Run Text="✉  " />
+                                <Hyperlink NavigateUri="mailto:engatoo@gmail.com" RequestNavigate="Link_Navigate"
+                                           Foreground="{DynamicResource AccentBrush}">engatoo@gmail.com</Hyperlink>
+                            </TextBlock>
+                            <TextBlock FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2">
+                                <Run Text="☎  " />
+                                <Hyperlink NavigateUri="https://wa.me/201018111057" RequestNavigate="Link_Navigate"
+                                           Foreground="{DynamicResource AccentBrush}">01018111057</Hyperlink>
+                                <Run Text="  (WhatsApp)" Foreground="{DynamicResource SubTextBrush}" />
+                            </TextBlock>
+                            <TextBlock FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2">
+                                <Run Text="🌐  " />
+                                <Hyperlink NavigateUri="https://alagmy.com/Egyptplayer/" RequestNavigate="Link_Navigate"
+                                           Foreground="{DynamicResource AccentBrush}">alagmy.com/Egyptplayer</Hyperlink>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
                     <TextBlock Text="{Binding [Updates], Source={x:Static svc:Loc.Instance}}" FontSize="18" FontWeight="SemiBold" Margin="0,26,0,8" />
                     <CheckBox x:Name="AutoUpdateChk" Content="{Binding [AutoCheckUpdates], Source={x:Static svc:Loc.Instance}}" />
                     <StackPanel Orientation="Horizontal" Margin="0,10,0,0">

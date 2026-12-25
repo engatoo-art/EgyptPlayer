@@ -41,6 +41,11 @@ namespace EgyptPlayer
         string _visKind;
         readonly List<string> _baseOpts;
         long _pendingResumeMs;
+        // Seeking: libVLC needs a moment to jump, and during that moment it still reports the OLD time.
+        // We remember where we asked it to go, so repeated presses add up and the bar doesn't jump back.
+        long _seekTarget = -1;
+        DateTime _seekAt;
+        int _audioInfoTries;
         VlcMedia _media;
 
         public ObservableCollection<PlaylistItem> Playlist { get; } = new ObservableCollection<PlaylistItem>();
@@ -169,7 +174,7 @@ namespace EgyptPlayer
             UpdateWindowButtons();
             if (_startFullscreen) EnterFullscreen();
             _ = InitEngineAsync();
-            _ = CheckUpdatesInBackground(3000);
+            _ = CheckUpdatesInBackground(10000);   // after the first file has started
             _updateTimer.Start();
         }
 
@@ -179,11 +184,21 @@ namespace EgyptPlayer
         /// </summary>
         async Task InitEngineAsync()
         {
-            // libVLC keeps a list of its ~300 codec plugins in "plugins.dat". If that file doesn't match the
-            // installed files, every start (and every new engine) scans all plugins again — that's slow.
-            // Once per version we ask libVLC to rebuild the list; after that starting is quick.
+            // libVLC keeps a list of its ~300 codec plugins in "plugins.dat". Without a valid list every start
+            // (and every new engine) scans all plugins again — that's slow. The installer builds the list right
+            // after installing. If it is missing or older than this version (portable copy, folder copied by hand),
+            // we ask libVLC to rebuild it — once per version — so later starts are quick.
             var marker = System.IO.Path.Combine(AppPaths.DataDir, $"plugins-cache-{AppInfo.VersionText}.ok");
-            bool rebuildCache = !File.Exists(marker);
+            var pluginsDat = System.IO.Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64", "plugins", "plugins.dat");
+            bool cacheOk = false;
+            try
+            {
+                var appFile = typeof(App).Assembly.Location;
+                cacheOk = File.Exists(pluginsDat) && !string.IsNullOrEmpty(appFile)
+                          && File.GetLastWriteTimeUtc(pluginsDat) >= File.GetLastWriteTimeUtc(appFile);
+            }
+            catch { }
+            bool rebuildCache = !cacheOk && !File.Exists(marker);
             try
             {
                 var opts = new List<string>(_baseOpts);
@@ -211,11 +226,15 @@ namespace EgyptPlayer
             _uiTimer.Start();
             RefreshVisualState();
 
+            // Prepare the music-visualization engine in the background so songs start instantly.
+            // If the first file is a song, wait for it here (off the UI thread) instead of building it
+            // on the UI thread a moment later — the window never freezes.
+            var firstFile = _pendingOpen.HasValue ? _pendingOpen.Value.Paths.FirstOrDefault() : _startupArgs.FirstOrDefault();
+            if (firstFile != null && MediaFormats.IsAudio(firstFile)) await PrewarmVisualAsync();
+            else _ = PrewarmVisualAsync();
+
             if (_pendingOpen.HasValue) { var po = _pendingOpen.Value; _pendingOpen = null; OpenPaths(po.Paths, po.Append); }
             else if (_startupArgs.Length > 0) OpenPaths(_startupArgs, false);
-
-            // Prepare the music-visualization engine in the background so songs start instantly
-            _ = PrewarmVisualAsync();
         }
 
         LibVLC _prewarmedVis;
@@ -223,13 +242,17 @@ namespace EgyptPlayer
 
         async Task PrewarmVisualAsync()
         {
-            if (S.AudioVisual == "None" || _libVis != null || _prewarmedVis != null) return;
             var kind = S.AudioVisual;
+            if (kind == "None") return;
+            if (_libVis != null && _visKind == kind) return;                 // already in use
+            if (_prewarmedVis != null && _prewarmedKind == kind) return;     // already prepared
+            if (_prewarmedVis != null) { _prewarmedVis.Dispose(); _prewarmedVis = null; }
             var opts = VisualOptions(kind);
             try
             {
                 var lib = await Task.Run(() => new LibVLC(opts));
-                if (_libVis == null && _prewarmedVis == null) { _prewarmedVis = lib; _prewarmedKind = kind; }
+                bool stillNeeded = S.AudioVisual == kind && _prewarmedVis == null && !(_libVis != null && _visKind == kind);
+                if (stillNeeded) { _prewarmedVis = lib; _prewarmedKind = kind; }
                 else lib.Dispose();
             }
             catch (Exception ex) { AppPaths.Log(ex); }
@@ -252,12 +275,15 @@ namespace EgyptPlayer
         void OnClosing(object sender, CancelEventArgs e)
         {
             _uiTimer.Stop();
+            _updateTimer.Stop();
+            _slideTimer.Stop();
             SaveCurrentResume();
             ResumeStore.Save();
             SavePlacement();
             S.ShowRemaining = _showRemaining;
             S.Save();
             NativeMethods.KeepAwake(false);
+            try { Hide(); } catch { }          // the window disappears at once; the engines stop behind it
             var players = new[] { _mpMain, _mpVis };
             try { Task.Run(() => { foreach (var p in players) try { p?.Stop(); } catch { } }).Wait(2000); } catch { }
         }
@@ -291,7 +317,11 @@ namespace EgyptPlayer
         {
             if (!Ready)
             {
-                _pendingOpen = (paths, append);          // engine still loading — open right after
+                // engine still loading — open right after (files added meanwhile are kept too)
+                if (append && _pendingOpen.HasValue)
+                    _pendingOpen = (_pendingOpen.Value.Paths.Concat(paths).ToList(), _pendingOpen.Value.Append);
+                else
+                    _pendingOpen = (paths.ToList(), append);
                 ShowOsd(Loc.L("EngineLoading"), true);
                 return;
             }
@@ -431,6 +461,8 @@ namespace EgyptPlayer
             }
             // Jump there once playback has started (":start-time" used to block seeking back before that point)
             _pendingResumeMs = resume;
+            _seekTarget = -1;
+            _audioInfoTries = 0;
 
             _hasVideo = !MediaFormats.IsAudio(path);
             _videoChecked = false;
@@ -604,7 +636,7 @@ namespace EgyptPlayer
             int p = _currentIndex - 1;
             if (p < 0) p = S.RepeatMode == "All" ? Playlist.Count - 1 : -1;
             if (p >= 0) PlayIndex(p);
-            else if (_mp.IsSeekable) _mp.Time = 0;
+            else if (_mp.IsSeekable) SeekTo(0);
         }
 
         void Seek(int seconds)
@@ -612,17 +644,33 @@ namespace EgyptPlayer
             if (!Ready) return;
             if (!_mp.IsSeekable) return;
             long len = _mp.Length;
-            long now = _mp.Time;
-            if (now < 0) now = (long)SeekBar.Value;
-            _pendingResumeMs = 0;
-            long t = now + seconds * 1000L;
+            long t = CurrentTime() + seconds * 1000L;     // from where the last jump was going, not a stale time
             if (len > 0) t = Math.Min(t, len - 1000);
             t = Math.Max(0, t);
-            _mp.Time = t;
-            if (len > 0) SeekBar.Value = t;
-            UpdateTimeText(t, len);
+            SeekTo(t);
             bool h = len >= 3600000;
             ShowOsd((seconds > 0 ? "» " : "« ") + Fmt(t, h) + " / " + Fmt(len, h));
+        }
+
+        /// <summary>The current position — or, right after a jump, the position we are jumping to.</summary>
+        long CurrentTime()
+        {
+            if (_seekTarget >= 0 && (DateTime.Now - _seekAt).TotalMilliseconds < 2000) return _seekTarget;
+            long t = _mp.Time;
+            return t >= 0 ? t : (long)SeekBar.Value;
+        }
+
+        void SeekTo(long t)
+        {
+            if (!Ready || !_mp.IsSeekable) return;
+            long len = _mp.Length;
+            if (len > 0) t = Math.Clamp(t, 0, Math.Max(0, len - 500));
+            _pendingResumeMs = 0;                 // a manual jump wins over the automatic resume
+            _seekTarget = t;
+            _seekAt = DateTime.Now;
+            _mp.Time = t;
+            if (len > 0) { if (Math.Abs(SeekBar.Maximum - len) > 0.5) SeekBar.Maximum = len; SeekBar.Value = t; }
+            UpdateTimeText(t, len);
         }
 
         void ChangeSpeed(int dir)
@@ -1014,17 +1062,26 @@ namespace EgyptPlayer
 
             if (_pendingResumeMs > 0 && st == VLCState.Playing && len > 0 && _mp.IsSeekable)
             {
-                if (_pendingResumeMs < len - 5000) _mp.Time = _pendingResumeMs;
+                long resumeAt = _pendingResumeMs;
                 _pendingResumeMs = 0;
+                if (resumeAt < len - 5000) SeekTo(resumeAt);   // same path as a manual jump (no bar flicker)
             }
 
             if (_userSeeking && Mouse.LeftButton == MouseButtonState.Released)
             {
                 _userSeeking = false;
-                if (_mp.IsSeekable) _mp.Time = (long)SeekBar.Value;
+                SeekTo((long)SeekBar.Value);
             }
 
-            if (!_userSeeking && (st == VLCState.Playing || st == VLCState.Paused))
+            // A jump is finished when libVLC reports a time near the target (or after 2 s at the latest)
+            bool jumping = false;
+            if (_seekTarget >= 0)
+            {
+                if (Math.Abs(t - _seekTarget) < 1500 || (DateTime.Now - _seekAt).TotalSeconds > 2) _seekTarget = -1;
+                else jumping = true;
+            }
+
+            if (!_userSeeking && !jumping && (st == VLCState.Playing || st == VLCState.Paused))
             {
                 if (len > 0)
                 {
@@ -1042,8 +1099,11 @@ namespace EgyptPlayer
                 if (hv != _hasVideo) { _hasVideo = hv; if (hv) _visualizing = false; RefreshVisualState(); }
                 if (!_hasVideo) LoadAudioInfo();
             }
-            else if (!_hasVideo && AudioArt.Source == null && st == VLCState.Playing && _tick % 8 == 0)
+            else if (!_hasVideo && AudioArt.Source == null && st == VLCState.Playing && _tick % 8 == 0 && _audioInfoTries < 10)
+            {
+                _audioInfoTries++;
                 LoadAudioInfo();
+            }
 
             ApplyTopmost();
 
@@ -1115,11 +1175,14 @@ namespace EgyptPlayer
                 if (!string.IsNullOrEmpty(art) && Uri.TryCreate(art, UriKind.Absolute, out var uri) && uri.IsFile && File.Exists(uri.LocalPath))
                 {
                     var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.UriSource = uri;
-                    bmp.DecodePixelWidth = 460;
-                    bmp.EndInit();
+                    using (var fs = new FileStream(uri.LocalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.StreamSource = fs;
+                        bmp.DecodePixelWidth = 460;
+                        bmp.EndInit();
+                    }
                     bmp.Freeze();
                     AudioArt.Source = bmp;
                     AudioIcon.Visibility = Visibility.Collapsed;
@@ -1248,6 +1311,8 @@ namespace EgyptPlayer
         void ClearPlaylist()
         {
             if (!Ready) return;
+            if (_recording) FinishRecording();
+            ExitImageMode();
             SaveCurrentResume();
             ResumeStore.Save();
             _opening = false;
@@ -1385,7 +1450,7 @@ namespace EgyptPlayer
                 if (_current != null && !MediaFormats.IsUrl(_current.FullPath))
                     dlg.InitialDirectory = Path.GetDirectoryName(_current.FullPath);
                 _dialogOpen = true;
-                try { if (dlg.ShowDialog(this) == true) _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(dlg.FileName).AbsoluteUri, true); }
+                try { if (dlg.ShowDialog(this) == true) _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(dlg.FileName), true); }
                 finally { _dialogOpen = false; }
             };
             subs.Items.Add(load);
@@ -1518,11 +1583,14 @@ namespace EgyptPlayer
             catch { /* no metadata – fine */ }
 
             var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.UriSource = new Uri(path);
-            if (pixelWidth > 3840) bmp.DecodePixelWidth = 3840;
-            bmp.EndInit();
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;     // read now, the file can be closed after
+                bmp.StreamSource = stream;
+                if (pixelWidth > 3840) bmp.DecodePixelWidth = 3840;
+                bmp.EndInit();
+            }
             bmp.Freeze();
             if (rotate == 0) return bmp;
             var tb = new TransformedBitmap(bmp, new RotateTransform(rotate));
@@ -1606,7 +1674,7 @@ namespace EgyptPlayer
             bool audio = _current != null && (MediaFormats.IsAudio(_current.FullPath) && !_visualizing);
             Width = 660;
             Height = audio ? 140 : 380;
-            var wa = SystemParameters.WorkArea;
+            var wa = NativeMethods.WorkArea(this) ?? SystemParameters.WorkArea;
             Left = wa.Right - Width - 16;
             Top = wa.Bottom - Height - 16;
 
@@ -1675,7 +1743,7 @@ namespace EgyptPlayer
             if (ok == true && !string.IsNullOrEmpty(w.DownloadedPath))
             {
                 if (!IsActiveState(_mp.State)) PlayIndex(_currentIndex, false);
-                _mp.AddSlave(MediaSlaveType.Subtitle, new Uri(w.DownloadedPath).AbsoluteUri, true);
+                _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(w.DownloadedPath), true);
                 ShowOsd(Loc.L("SubLoaded"));
             }
         }
@@ -1816,7 +1884,9 @@ namespace EgyptPlayer
             {
                 S.WinLeft = r.Left; S.WinTop = r.Top; S.WinWidth = r.Width; S.WinHeight = r.Height;
             }
-            S.WinMaximized = _isFullscreen ? _prevState == WindowState.Maximized : WindowState == WindowState.Maximized;
+            S.WinMaximized = _mini ? _preMiniState == WindowState.Maximized
+                           : _isFullscreen ? _prevState == WindowState.Maximized
+                           : WindowState == WindowState.Maximized;
         }
 
         // =====================================================================
@@ -1930,7 +2000,7 @@ namespace EgyptPlayer
         {
             if (!_userSeeking || !Ready) return;
             _userSeeking = false;
-            if (_mp.IsSeekable && _mp.Length > 0) _mp.Time = (long)SeekBar.Value;
+            if (_mp.Length > 0) SeekTo((long)SeekBar.Value);
         }
 
         void Seek_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1941,7 +2011,10 @@ namespace EgyptPlayer
             if (_mp.IsSeekable && (DateTime.Now - _lastScrub).TotalMilliseconds > 200)
             {
                 _lastScrub = DateTime.Now;
-                _mp.Time = (long)e.NewValue;
+                _pendingResumeMs = 0;
+                _seekTarget = (long)e.NewValue;
+                _seekAt = DateTime.Now;
+                _mp.Time = _seekTarget;
             }
         }
 

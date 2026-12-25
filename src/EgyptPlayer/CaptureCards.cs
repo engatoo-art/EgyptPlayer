@@ -151,14 +151,7 @@ namespace EgyptPlayer
             try
             {
                 if (!File.Exists(FilePath) || new FileInfo(FilePath).Length == 0) throw new IOException();
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(FilePath);
-                bmp.DecodePixelWidth = 560;
-                bmp.EndInit();
-                bmp.Freeze();
-                _thumb.Source = bmp;
+                _thumb.Source = LoadBitmap(FilePath, 560);
                 _icon.Visibility = Visibility.Collapsed;
             }
             catch
@@ -170,6 +163,22 @@ namespace EgyptPlayer
                     t.Start();
                 }
             }
+        }
+
+        /// <summary>Reads a picture fully into memory (file is not kept open; works with # and % in the name).</summary>
+        static BitmapImage LoadBitmap(string path, int decodeWidth)
+        {
+            var bmp = new BitmapImage();
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.StreamSource = fs;
+                if (decodeWidth > 0) bmp.DecodePixelWidth = decodeWidth;
+                bmp.EndInit();
+            }
+            bmp.Freeze();
+            return bmp;
         }
 
         void OnMouseMove(object sender, MouseEventArgs e)
@@ -216,12 +225,7 @@ namespace EgyptPlayer
                 data.SetFileDropList(new StringCollection { FilePath });
                 if (_isImage && _thumb.Source is BitmapSource)
                 {
-                    var full = new BitmapImage();
-                    full.BeginInit();
-                    full.CacheOption = BitmapCacheOption.OnLoad;
-                    full.UriSource = new Uri(FilePath);
-                    full.EndInit();
-                    data.SetImage(full);
+                    data.SetImage(LoadBitmap(FilePath, 0));
                 }
                 Clipboard.SetDataObject(data, true);
                 _status.Text = Loc.L("CapCopied");
