@@ -27,6 +27,7 @@ static class Program
             if (args.Length >= 2 && args[0] == "keygen") return KeyGen(args[1]);
             if (args.Length >= 3 && args[0] == "restore") return Restore(args[1], args[2]);
             if (args.Length >= 2 && args[0] == "sign") return Sign(args[1]);
+            if (args.Length >= 2 && args[0] == "prepare") return Prepare(args[1]);
             if (args.Length >= 5 && args[0] == "page")      // page <version> <setupName> <size> <out.html>
             {
                 File.WriteAllText(args[4], DownloadPage(args[1], args[2], "", long.Parse(args[3])), new UTF8Encoding(false));
@@ -105,6 +106,27 @@ static class Program
         }
         SaveLocal(ec);
         Ok("Key restored on this PC. / المفتاح اترجع على الجهاز ده.");
+        return 0;
+    }
+
+    // ------------------------------------------------------------------ prepare
+    // Runs before every build: makes sure the player's code carries the lock (public key) of the key on this PC.
+    static int Prepare(string repo)
+    {
+        if (!File.Exists(KeyFile))
+        {
+            Error("No key on this PC. Run 1-create-update-key.bat (first time) or 2-restore-key.bat (backup).\n" +
+                  "مفيش مفتاح على الجهاز ده. شغّل 1-create-update-key.bat أو 2-restore-key.bat الأول.");
+            return 1;
+        }
+        using var ec = LoadLocal();
+        var pub = Convert.ToBase64String(ec.ExportSubjectPublicKeyInfo());
+        var keys = ReadKeys(repo);
+        if (keys.Contains(pub)) { Ok("Update key OK / مفتاح التحديث تمام"); return 0; }
+        // keep any older lock that is already there (old installs can still check), add this PC's lock first
+        keys.Insert(0, pub);
+        WriteKeys(repo, keys);
+        Ok("Update key added to the player / مفتاح التحديث اتحط في البرنامج");
         return 0;
     }
 
