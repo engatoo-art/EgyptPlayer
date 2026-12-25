@@ -213,6 +213,7 @@ namespace EgyptPlayer.Services
             ["UpdSkip"] = new[] { "Skip this version", "تخطي هذا الإصدار", "Ignorer cette version" },
             ["UpdDownloading"] = new[] { "Downloading… {0}%", "جارٍ التحميل… {0}%", "Téléchargement… {0} %" },
             ["UpdStarting"] = new[] { "Installing — the player will close and reopen by itself.", "جارٍ التثبيت — البرنامج هيقفل ويفتح تاني لوحده.", "Installation — le lecteur va se fermer puis se rouvrir." },
+            ["SkippedDamaged"] = new[] { "Damaged part skipped", "اتخطّينا جزء تالف في الملف", "Partie endommagée ignorée" },
             ["UpdError"] = new[] { "Update failed: {0}", "فشل التحديث: {0}", "Échec de la mise à jour : {0}" },
             ["UpdStalled"] = new[] { "the internet connection stopped responding. Try again.", "الاتصال بالإنترنت وقف. جرّب تاني.", "la connexion Internet ne répond plus. Réessayez." },
             ["UpdCorrupt"] = new[] { "the downloaded file is incomplete or damaged. Try again.", "الملف اللي اتحمّل ناقص أو بايظ. جرّب تاني.", "le fichier téléchargé est incomplet ou endommagé. Réessayez." },
