@@ -5,6 +5,9 @@ cd /d "%~dp0"
 echo ============================================
 echo    Egypt.Player - build + sign a new version
 echo ============================================
+echo [0/3] Checking the update key ...
+dotnet run --project tools\ReleaseSigner -c Release -- prepare "%CD%"
+if errorlevel 1 goto failed
 call build.bat --no-pause
 if errorlevel 1 goto failed
 if not exist dist\*.exe goto failed
