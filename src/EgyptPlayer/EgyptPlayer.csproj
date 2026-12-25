@@ -25,6 +25,10 @@
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
     <!-- Website folder that holds update.json + the installers (must be https). -->
     <!-- Updates: GitHub releases first, the website as backup. Both carry a signed update.json. -->
+    <!-- The player is 64-bit only: ship just the 64-bit playback engine (saves ~200 MB in the installer) -->
+    <VlcWindowsX64Enabled>true</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
     <UpdateRepo Condition="'$(UpdateRepo)' == ''">engatoo-art/EgyptPlayer</UpdateRepo>
     <UpdateUrl Condition="'$(UpdateUrl)' == ''">https://alagmy.com/Egyptplayer/</UpdateUrl>
   </PropertyGroup>
