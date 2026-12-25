@@ -27,7 +27,7 @@
 ## طريقة البناء (مرة واحدة بس)
 
 ### الطريقة 1: على جهازك
-1. نزّل وسطّب **.NET 8 SDK** من https://dotnet.microsoft.com/download/dotnet/8.0
+1. نزّل وسطّب **.NET 10 SDK** من https://dotnet.microsoft.com/download/dotnet/10.0
 2. نزّل وسطّب **Inno Setup 6.4 أو أحدث** من https://jrsoftware.org/isdl.php (ده المسؤول عن ملف التسطيب).
 3. دبل كليك على **`build.bat`**.
 
