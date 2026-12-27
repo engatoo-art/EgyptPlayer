@@ -978,7 +978,9 @@ namespace EgyptPlayer
                     {
                         _maybeDrag = false;
                         _clickTimer.Stop();
-                        // Double-click = full screen on / off in every case (playing, paused, picture, start screen)
+                        // Nothing playing or chosen (start screen) → double-click opens the file browser;
+                        // otherwise double-click = full screen on / off (playing, paused, picture, song)
+                        if (WelcomePanel.Visibility == Visibility.Visible && _current == null) { ShowOpenFileDialog(false); e.Handled = true; break; }
                         Execute(InputMap.Mouse(MouseTrigger.LeftDoubleClick));
                     }
                     else if (e.ClickCount == 1)
@@ -1881,8 +1883,9 @@ namespace EgyptPlayer
             void Set(UIElement el, bool show) => el.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 
             Set(PrevBtn, !hidden.Contains("Previous"));
-            Set(SkipBackBtn, !hidden.Contains("SkipButtons") && !tiny);
-            Set(SkipFwdBtn, !hidden.Contains("SkipButtons") && !tiny);
+            // «10 10» live in the empty middle of the bar: shown when the window is wide (full screen / maximized)
+            bool wide = w >= 1000 && !_mini;
+            Set(SkipPanel, !hidden.Contains("SkipButtons") && wide);
             UpdateSkipButtons();
             Set(StopBtn, !hidden.Contains("Stop"));
             Set(NextBtn, !hidden.Contains("Next"));
@@ -1892,7 +1895,7 @@ namespace EgyptPlayer
             Set(VolumeSlider, !hidden.Contains("VolumeSlider") && !tiny);
             Set(VolumeText, !hidden.Contains("VolumeSlider") && !narrow);
             Set(TimeText, !hidden.Contains("Time"));
-            Set(TitleText, !hidden.Contains("Title") && !narrow);
+            Set(TitleText, !hidden.Contains("Title") && !narrow && SkipPanel.Visibility != Visibility.Visible);
             Set(OpenBtn, !hidden.Contains("OpenFile"));
             Set(SubBtn, !hidden.Contains("Subtitles"));
             Set(ShotBtn, !hidden.Contains("Screenshot") && !tiny);
@@ -1963,7 +1966,7 @@ namespace EgyptPlayer
         void UpdateSkipButtons()
         {
             int n = S.SkipSeconds;
-            TextBlock Label(string t) => new TextBlock { Text = t, FontFamily = new FontFamily("Segoe UI"), FontSize = 13, FontWeight = FontWeights.Bold };
+            TextBlock Label(string t) => new TextBlock { Text = t, FontFamily = new FontFamily("Segoe UI"), FontSize = 17, FontWeight = FontWeights.Bold };
             SkipBackBtn.Content = Label("\u00AB" + n);
             SkipFwdBtn.Content = Label(n + "\u00BB");
             SkipBackBtn.ToolTip = Loc.F("SkipBackTip", n);

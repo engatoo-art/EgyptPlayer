@@ -150,9 +150,7 @@
                                     ToolTip="{Binding [Previous], Source={x:Static svc:Loc.Instance}}" />
                             <Button x:Name="StopBtn" Style="{StaticResource IconButton}" Content="&#xE71A;" Click="Stop_Click"
                                     ToolTip="{Binding [Stop], Source={x:Static svc:Loc.Instance}}" />
-                            <Button x:Name="SkipBackBtn" Style="{StaticResource IconButton}" Click="SkipBack_Click" />
                             <Button x:Name="PlayPauseButton" Style="{StaticResource PlayButton}" Content="&#xE768;" Margin="4,0" Click="PlayPause_Click" />
-                            <Button x:Name="SkipFwdBtn" Style="{StaticResource IconButton}" Click="SkipFwd_Click" />
                             <Button x:Name="NextBtn" Style="{StaticResource IconButton}" Content="&#xE893;" Click="Next_Click"
                                     ToolTip="{Binding [Next], Source={x:Static svc:Loc.Instance}}" />
                         </StackPanel>
@@ -164,6 +162,12 @@
 
                         <TextBlock x:Name="TitleText" Grid.Column="2" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Margin="4,0,12,0"
                                    Foreground="{DynamicResource SubTextBrush}" TextTrimming="CharacterEllipsis" />
+
+                        <!-- «10  10» : in the free middle space of a wide window (full screen / maximized) -->
+                        <StackPanel x:Name="SkipPanel" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Button x:Name="SkipBackBtn" Style="{StaticResource IconButton}" Width="64" Margin="0,0,10,0" Click="SkipBack_Click" />
+                            <Button x:Name="SkipFwdBtn" Style="{StaticResource IconButton}" Width="64" Click="SkipFwd_Click" />
+                        </StackPanel>
 
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button x:Name="MuteButton" Style="{StaticResource IconButton}" Content="&#xE995;" Click="Mute_Click"
