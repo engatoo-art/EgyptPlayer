@@ -104,6 +104,7 @@
                     <CheckBox x:Name="SingleChk" Content="{Binding [SingleInstance], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="HwChk" Content="{Binding [HardwareDecoding], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="RememberVolChk" Content="{Binding [RememberVolume], Source={x:Static svc:Loc.Instance}}" />
+                    <CheckBox x:Name="SeekPreviewChk" Content="{Binding [SeekPreview], Source={x:Static svc:Loc.Instance}}" Margin="0,8,0,0" />
                     <TextBlock Text="{Binding [RestartNote], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}"
                                FontSize="12" Margin="30,2,0,18" />
 
@@ -115,6 +116,10 @@
                         <StackPanel Margin="0,0,24,14">
                             <TextBlock Text="{Binding [LongSeekStep], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                             <ComboBox x:Name="LongSeekCombo" Width="170" HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,14">
+                            <TextBlock Text="{Binding [SkipSeconds], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="SkipCombo" Width="170" HorizontalAlignment="Left" />
                         </StackPanel>
                         <StackPanel Margin="0,0,24,14">
                             <TextBlock Text="{Binding [VolumeStep], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />

@@ -41,6 +41,7 @@ namespace EgyptPlayer
         string _visKind;
         readonly List<string> _baseOpts;
         long _pendingResumeMs;
+        SeekPreview _preview;
         // watchdog for damaged files (frozen picture / stuck opening)
         long _stallT = -1;
         DateTime _stallSince = DateTime.Now;
@@ -293,6 +294,7 @@ namespace EgyptPlayer
             S.Save();
             NativeMethods.KeepAwake(false);
             try { Hide(); } catch { }          // the window disappears at once; the engines stop behind it
+            _preview?.Dispose();
             var players = new[] { _mpMain, _mpVis };
             try { Task.Run(() => { foreach (var p in players) try { p?.Stop(); } catch { } }).Wait(2000); } catch { }
         }
@@ -471,6 +473,8 @@ namespace EgyptPlayer
             // Jump there once playback has started (":start-time" used to block seeking back before that point)
             _pendingResumeMs = resume;
             _seekTarget = -1;
+            HideSeekPreview();
+            _preview?.Close();
             _audioInfoTries = 0;
 
             _hasVideo = !MediaFormats.IsAudio(path);
@@ -974,8 +978,7 @@ namespace EgyptPlayer
                     {
                         _maybeDrag = false;
                         _clickTimer.Stop();
-                        // Nothing playing (start screen) → double-click opens the file browser
-                        if (WelcomePanel.Visibility == Visibility.Visible) { ShowOpenFileDialog(false); e.Handled = true; break; }
+                        // Double-click = full screen on / off in every case (playing, paused, picture, start screen)
                         Execute(InputMap.Mouse(MouseTrigger.LeftDoubleClick));
                     }
                     else if (e.ClickCount == 1)
@@ -1878,6 +1881,9 @@ namespace EgyptPlayer
             void Set(UIElement el, bool show) => el.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 
             Set(PrevBtn, !hidden.Contains("Previous"));
+            Set(SkipBackBtn, !hidden.Contains("SkipButtons") && !tiny);
+            Set(SkipFwdBtn, !hidden.Contains("SkipButtons") && !tiny);
+            UpdateSkipButtons();
             Set(StopBtn, !hidden.Contains("Stop"));
             Set(NextBtn, !hidden.Contains("Next"));
             Set(MuteButton, !hidden.Contains("Mute"));
@@ -1949,6 +1955,69 @@ namespace EgyptPlayer
         void VolUp_Click(object sender, RoutedEventArgs e) => SetVolume(_volume + S.VolumeStep);
         void VolDown_Click(object sender, RoutedEventArgs e) => SetVolume(_volume - S.VolumeStep);
         void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
+
+        // ---------------------------------------------------------------- skip buttons (−N / +N seconds)
+        void SkipBack_Click(object sender, RoutedEventArgs e) => Seek(-S.SkipSeconds);
+        void SkipFwd_Click(object sender, RoutedEventArgs e) => Seek(S.SkipSeconds);
+
+        void UpdateSkipButtons()
+        {
+            int n = S.SkipSeconds;
+            TextBlock Label(string t) => new TextBlock { Text = t, FontFamily = new FontFamily("Segoe UI"), FontSize = 13, FontWeight = FontWeights.Bold };
+            SkipBackBtn.Content = Label("\u00AB" + n);
+            SkipFwdBtn.Content = Label(n + "\u00BB");
+            SkipBackBtn.ToolTip = Loc.F("SkipBackTip", n);
+            SkipFwdBtn.ToolTip = Loc.F("SkipFwdTip", n);
+        }
+
+        // ---------------------------------------------------------------- scene preview on the seek bar
+        void SeekBar_HoverMove(object sender, MouseEventArgs e)
+        {
+            if (!Ready || _imageMode || _current == null || SeekBar.Maximum <= 1 || !IsActiveState(_mp.State)) { HideSeekPreview(); return; }
+            var p = e.GetPosition(SeekBar);
+            double usable = Math.Max(1, SeekBar.ActualWidth - 12);              // the round thumb takes ~6 px each side
+            double frac = Math.Clamp((p.X - 6) / usable, 0, 1);
+            long t = (long)(frac * SeekBar.Maximum);
+            SeekPreviewTime.Text = Fmt(t, SeekBar.Maximum >= 3600000);
+
+            bool pictures = S.SeekPreview && _hasVideo && !MediaFormats.IsUrl(_current.FullPath) && !MediaFormats.IsAudio(_current.FullPath);
+            if (pictures)
+            {
+                try
+                {
+                    _preview ??= new SeekPreview(_libVLC, Dispatcher, bmp =>
+                    {
+                        if (SeekPreviewBox.Visibility != Visibility.Visible) return;
+                        SeekPreviewImage.Source = bmp;
+                        SeekPreviewImage.Visibility = Visibility.Visible;
+                    });
+                    if (_preview.Path == null || !string.Equals(_preview.Path, _current.FullPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        SeekPreviewImage.Source = null;
+                        SeekPreviewImage.Visibility = Visibility.Collapsed;
+                        _preview.Open(_current.FullPath);
+                    }
+                    _preview.Request(t);
+                }
+                catch (Exception ex) { AppPaths.Log(ex); }
+            }
+            else SeekPreviewImage.Visibility = Visibility.Collapsed;
+
+            SeekPreviewBox.Visibility = Visibility.Visible;
+            SeekPreviewBox.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var size = SeekPreviewBox.DesiredSize;
+            var at = SeekBar.TranslatePoint(new Point(p.X, 0), PreviewCanvas);
+            double left = Math.Clamp(at.X - size.Width / 2, 4, Math.Max(4, PreviewCanvas.ActualWidth - size.Width - 4));
+            Canvas.SetLeft(SeekPreviewBox, left);
+            Canvas.SetTop(SeekPreviewBox, Math.Max(4, at.Y - size.Height - 8));
+        }
+
+        void SeekBar_HoverLeave(object sender, MouseEventArgs e) => HideSeekPreview();
+
+        void HideSeekPreview()
+        {
+            if (SeekPreviewBox.Visibility != Visibility.Collapsed) SeekPreviewBox.Visibility = Visibility.Collapsed;
+        }
         void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
         void PlaylistToggle_Click(object sender, RoutedEventArgs e) => TogglePlaylist();
         void SubSearch_Click(object sender, RoutedEventArgs e) => OpenSubtitleSearch();

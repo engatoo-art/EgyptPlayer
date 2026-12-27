@@ -63,12 +63,13 @@ namespace EgyptPlayer
 
         static readonly int[] SeekSteps = { 1, 2, 3, 5, 10, 15, 20, 30 };
         static readonly int[] LongSeekSteps = { 20, 30, 60, 90, 120, 300, 600 };
+        static readonly int[] SkipSteps = { 5, 10, 15, 20, 30, 45, 60, 90, 120 };
         static readonly int[] VolumeSteps = { 1, 2, 5, 10 };
         static readonly int[] AutoHideSteps = { 1, 2, 3, 4, 5, 8, 10, 15 };
         static readonly int[] TitleSizes = { 16, 18, 20, 24, 28, 32, 36, 44, 52 };
         static readonly int[] SlideSteps = { 1, 2, 3, 4, 5, 8, 10, 15, 20, 30, 60 };
         static readonly string[] BarButtons =
-            { "Previous", "Stop", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles",
+            { "Previous", "Stop", "SkipButtons", "Next", "Time", "Title", "Mute", "VolumeButtons", "VolumeSlider", "OpenFile", "Subtitles",
               "Screenshot", "Record", "Playlist", "Settings", "Mini", "Fullscreen" };
         readonly Dictionary<string, CheckBox> _buttonChecks = new Dictionary<string, CheckBox>();
 
@@ -95,6 +96,8 @@ namespace EgyptPlayer
             RememberVolChk.IsChecked = S.RememberVolume;
             FillCombo(SeekCombo, SeekSteps, S.SeekStep);
             FillCombo(LongSeekCombo, LongSeekSteps, S.LongSeekStep);
+            FillCombo(SkipCombo, SkipSteps, S.SkipSeconds);
+            SeekPreviewChk.IsChecked = S.SeekPreview;
             FillCombo(VolStepCombo, VolumeSteps, S.VolumeStep);
 
             // Window & controls
@@ -442,6 +445,8 @@ namespace EgyptPlayer
             S.SubtitleLang = (SubLangCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "ar";
             if (SeekCombo.SelectedItem is int ss) S.SeekStep = ss;
             if (LongSeekCombo.SelectedItem is int ls) S.LongSeekStep = ls;
+            if (SkipCombo.SelectedItem is int sk) S.SkipSeconds = sk;
+            S.SeekPreview = SeekPreviewChk.IsChecked == true;
             if (VolStepCombo.SelectedItem is int vs) S.VolumeStep = vs;
 
             S.StartupSize = TagOf(StartupCombo, "Remember");

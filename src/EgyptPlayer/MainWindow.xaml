@@ -135,7 +135,7 @@
                     </Grid.RowDefinitions>
 
                     <Slider x:Name="SeekBar" Style="{StaticResource ModernSlider}" Height="24" Minimum="0" Maximum="1"
-                            ValueChanged="Seek_ValueChanged" />
+                            ValueChanged="Seek_ValueChanged" MouseMove="SeekBar_HoverMove" MouseLeave="SeekBar_HoverLeave" />
 
                     <Grid Grid.Row="1">
                         <Grid.ColumnDefinitions>
@@ -150,7 +150,9 @@
                                     ToolTip="{Binding [Previous], Source={x:Static svc:Loc.Instance}}" />
                             <Button x:Name="StopBtn" Style="{StaticResource IconButton}" Content="&#xE71A;" Click="Stop_Click"
                                     ToolTip="{Binding [Stop], Source={x:Static svc:Loc.Instance}}" />
+                            <Button x:Name="SkipBackBtn" Style="{StaticResource IconButton}" Click="SkipBack_Click" />
                             <Button x:Name="PlayPauseButton" Style="{StaticResource PlayButton}" Content="&#xE768;" Margin="4,0" Click="PlayPause_Click" />
+                            <Button x:Name="SkipFwdBtn" Style="{StaticResource IconButton}" Click="SkipFwd_Click" />
                             <Button x:Name="NextBtn" Style="{StaticResource IconButton}" Content="&#xE893;" Click="Next_Click"
                                     ToolTip="{Binding [Next], Source={x:Static svc:Loc.Instance}}" />
                         </StackPanel>
@@ -278,6 +280,19 @@
                     </Grid>
                 </Grid>
             </Border>
+
+            <!-- ===== Scene preview above the seek bar (mouse hover, no click) ===== -->
+            <Canvas x:Name="PreviewCanvas" FlowDirection="LeftToRight" IsHitTestVisible="False">
+                <Border x:Name="SeekPreviewBox" Visibility="Collapsed" Background="#EE101012" CornerRadius="8" Padding="4"
+                        BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
+                    <StackPanel>
+                        <Image x:Name="SeekPreviewImage" Width="224" Stretch="Uniform" Visibility="Collapsed"
+                               RenderOptions.BitmapScalingMode="LowQuality" />
+                        <TextBlock x:Name="SeekPreviewTime" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}"
+                                   FontSize="14" FontWeight="SemiBold" Margin="6,3,6,1" Foreground="White" />
+                    </StackPanel>
+                </Border>
+            </Canvas>
         </Grid>
     </vlc:VideoView>
 </Window>
