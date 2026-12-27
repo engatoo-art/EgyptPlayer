@@ -71,6 +71,10 @@ namespace EgyptPlayer.Services
         public bool Muted { get; set; }
         public int SeekStep { get; set; } = 5;
         public int LongSeekStep { get; set; } = 60;
+        /// <summary>Seconds for the «N / N» buttons next to play.</summary>
+        public int SkipSeconds { get; set; } = 10;
+        /// <summary>Picture of the scene when the mouse moves over the seek bar.</summary>
+        public bool SeekPreview { get; set; } = true;
         public int VolumeStep { get; set; } = 5;
 
         // ----- Window & controls -----
@@ -193,6 +197,7 @@ namespace EgyptPlayer.Services
             s.Volume = Math.Clamp(s.Volume, 0, 150);
             if (s.SeekStep <= 0) s.SeekStep = 5;
             if (s.LongSeekStep <= 0) s.LongSeekStep = 60;
+            if (s.SkipSeconds <= 0 || s.SkipSeconds > 600) s.SkipSeconds = 10;
             if (s.VolumeStep <= 0) s.VolumeStep = 5;
             return s;
         }
