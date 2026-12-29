@@ -80,8 +80,8 @@ namespace EgyptPlayer.Services
         public int SubSize { get; set; } = 100;            // % of the normal size
         public bool SubBold { get; set; } = true;
         public string SubPosition { get; set; } = "Bottom"; // Bottom | Middle | Top
-        /// <summary>Size of that picture in % (100 = the original 224 px; default 70).</summary>
-        public int SeekPreviewSize { get; set; } = 70;
+        /// <summary>Size of that picture in % (100 = 224 px wide; default 65).</summary>
+        public int SeekPreviewSize { get; set; } = 65;
         public int VolumeStep { get; set; } = 5;
 
         // ----- Window & controls -----
@@ -191,6 +191,12 @@ namespace EgyptPlayer.Services
                 s.ShowControlsMode = "Bottom";
                 s.SettingsVersion = 2;
             }
+            if (s.SettingsVersion < 3)
+            {
+                // 2.3.2: scene picture default is now 65 % (was 70 %)
+                if (s.SeekPreviewSize == 70) s.SeekPreviewSize = 65;
+                s.SettingsVersion = 3;
+            }
             s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
             if (s.ShowControlsMode != "AnyMove") s.ShowControlsMode = "Bottom";
             if (!new[] { "None", "Spectrum", "Spectrum3D", "Goom", "ProjectM", "Scope" }.Contains(s.AudioVisual)) s.AudioVisual = "Spectrum";
@@ -205,7 +211,7 @@ namespace EgyptPlayer.Services
             if (s.SeekStep <= 0) s.SeekStep = 5;
             if (s.LongSeekStep <= 0) s.LongSeekStep = 60;
             if (s.SkipSeconds <= 0 || s.SkipSeconds > 600) s.SkipSeconds = 10;
-            if (s.SeekPreviewSize < 30 || s.SeekPreviewSize > 200) s.SeekPreviewSize = 70;
+            if (s.SeekPreviewSize < 30 || s.SeekPreviewSize > 200) s.SeekPreviewSize = 65;
             if (s.SubSize < 30 || s.SubSize > 400) s.SubSize = 100;
             if (s.SubPosition != "Middle" && s.SubPosition != "Top") s.SubPosition = "Bottom";
             if (string.IsNullOrWhiteSpace(s.SubFont)) s.SubFont = "Arial";

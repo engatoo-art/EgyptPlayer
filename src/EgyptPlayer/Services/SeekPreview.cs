@@ -17,8 +17,8 @@ namespace EgyptPlayer.Services
     /// - only created when the mouse first hovers the seek bar of a video, and closed when the file changes;
     /// - a separate, silent, hidden player decodes tiny frames in software with the cheapest decoder settings,
     ///   and jumps to the nearest key frame (fast seek);
-    /// - one picture is requested at a time; while it is being made only the latest mouse position is kept;
-    /// - pictures are kept for every 2 seconds of the video, so moving back over a spot shows it at once.
+    /// - it only runs while the mouse is over the seek bar, and jumps to each new mouse position at once;
+    /// - pictures are kept for every second of the video, so moving back over a spot shows it at once.
     ///
     /// Safety: every opened file gets its own <see cref="Session"/> (player + picture memory + callbacks).
     /// A session's memory is freed only AFTER its player has completely stopped, on a background thread,
@@ -27,7 +27,7 @@ namespace EgyptPlayer.Services
     /// </summary>
     public sealed class SeekPreview : IDisposable
     {
-        const long Bucket = 2000;          // ms per cached picture
+        const long Bucket = 1000;          // ms per cached picture
         const int CacheLimit = 160;
 
         readonly LibVLC _lib;
@@ -39,9 +39,6 @@ namespace EgyptPlayer.Services
         public string Path => _s?.Path;
 
         Session _s;
-        long _wanted = -1, _inFlight = -1;
-        DateTime _sentAt;
-        bool _nudged;
         readonly Dictionary<long, BitmapSource> _cache = new Dictionary<long, BitmapSource>();
         readonly LinkedList<long> _order = new LinkedList<long>();
 
@@ -50,7 +47,7 @@ namespace EgyptPlayer.Services
             _lib = lib;
             _onPicture = onPicture;
             DecodeWidth = Math.Clamp(decodeWidth, 64, 480);
-            _pump = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromMilliseconds(50) };
+            _pump = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromMilliseconds(30) };
             _pump.Tick += Pump;
         }
 
@@ -76,9 +73,26 @@ namespace EgyptPlayer.Services
         {
             if (_s == null || _s.Broken) return;
             long key = Math.Max(0, ms / Bucket * Bucket);
-            if (_cache.TryGetValue(key, out var bmp)) { _onPicture(bmp); _wanted = -1; return; }
-            _wanted = key;
+            _active = true;
+            if (_cache.TryGetValue(key, out var bmp)) { _onPicture(bmp); _target = -1; return; }
+            _target = key;
         }
+
+        /// <summary>Mouse left the seek bar: stop decoding until it comes back.</summary>
+        public void Idle()
+        {
+            _active = false;
+            _target = -1;
+            _awaiting = false;
+            _s?.Pause();
+        }
+
+        // While the mouse is over the bar the hidden player keeps running (silent, tiny, light decoding),
+        // so every jump shows a new picture within a fraction of a second. Each new mouse position jumps
+        // straight away (at most ~10 jumps per second); the first picture after the jump is taken.
+        long _target = -1, _seekedTo = -1;
+        DateTime _seekAt = DateTime.MinValue;
+        bool _awaiting, _active;
 
         void Pump(object sender, EventArgs e)
         {
@@ -87,46 +101,51 @@ namespace EgyptPlayer.Services
 
             if (!s.FirstFrame)
             {
-                if (s.TakeFrameFlag()) { s.FirstFrame = true; s.Pause(); }
+                if (s.TakeFrameFlag()) { s.FirstFrame = true; if (!_active) s.Pause(); }
                 return;
             }
 
-            if (_inFlight >= 0)
+            var now = DateTime.Now;
+
+            // 1) a picture arrived for the last jump?
+            if (_awaiting)
             {
-                if (s.TakeFrameFlag())
+                double since = (now - _seekAt).TotalMilliseconds;
+                if (s.TakeFrameFlag() && since > 40)
                 {
-                    var bmp = s.Snapshot();
-                    if (bmp != null)
+                    long t = s.Time;
+                    if (t < 0 || Math.Abs(t - _seekedTo) < 6000)      // not an old picture from before the jump
                     {
-                        Store(_inFlight, bmp);
-                        if (_wanted < 0 || _wanted == _inFlight) _onPicture(bmp);
+                        var bmp = s.Snapshot();
+                        if (bmp != null)
+                        {
+                            Store(_seekedTo, bmp);
+                            if (_target < 0 || _target == _seekedTo || !_cache.ContainsKey(_target)) _onPicture(bmp);
+                        }
+                        _awaiting = false;
                     }
-                    _inFlight = -1;
-                    s.Pause();
                 }
-                else
-                {
-                    double waited = (DateTime.Now - _sentAt).TotalMilliseconds;
-                    if (waited > 350 && !_nudged)
-                    {
-                        // some files don't show the new picture while paused: let it run for a moment
-                        _nudged = true;
-                        s.Resume();
-                    }
-                    else if (waited > 1500) { _inFlight = -1; s.Pause(); }   // give up on this spot
-                }
-                if (_inFlight >= 0) return;
+                else if (since > 1200) _awaiting = false;           // this spot doesn't decode: move on
             }
 
-            if (_wanted >= 0)
+            // 2) mouse moved to another spot: jump there now (not more often than every 100 ms)
+            if (_target >= 0 && _target != _seekedTo && (now - _seekAt).TotalMilliseconds >= 100)
             {
-                _inFlight = _wanted;
-                _wanted = -1;
+                if (_cache.TryGetValue(_target, out var cached)) { _onPicture(cached); _seekedTo = _target; return; }
+                s.Resume();
                 s.TakeFrameFlag();
-                _nudged = false;
-                _sentAt = DateTime.Now;
-                if (!s.SeekTo(_inFlight)) _inFlight = -1;
+                if (s.SeekTo(_target))
+                {
+                    _seekedTo = _target;
+                    _seekAt = now;
+                    _awaiting = true;
+                }
+                return;
             }
+
+            // 3) nothing left to do: pause so nothing is decoded in the background
+            if (!_awaiting && (_target < 0 || _target == _seekedTo) && (now - _seekAt).TotalMilliseconds > 400)
+                s.Pause();
         }
 
         void Store(long key, BitmapSource bmp)
@@ -146,7 +165,9 @@ namespace EgyptPlayer.Services
             _pump.Stop();
             _cache.Clear();
             _order.Clear();
-            _wanted = _inFlight = -1;
+            _target = _seekedTo = -1;
+            _awaiting = false;
+            _seekAt = DateTime.MinValue;
             var s = _s;
             _s = null;
             s?.Shutdown();        // stops in the background, frees its memory afterwards
@@ -211,6 +232,11 @@ namespace EgyptPlayer.Services
 
             public bool TakeFrameFlag() => Interlocked.Exchange(ref _frame, 0) == 1;
 
+            public long Time
+            {
+                get { try { return _closing ? -1 : _mp.Time; } catch { return -1; } }
+            }
+
             public void Pause()
             {
                 if (_paused || _closing) return;
@@ -219,7 +245,7 @@ namespace EgyptPlayer.Services
 
             public void Resume()
             {
-                if (_closing) return;
+                if (_closing || !_paused) return;
                 try { _mp.SetPause(false); _paused = false; } catch { }
             }
 
