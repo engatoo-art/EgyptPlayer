@@ -42,6 +42,9 @@ namespace EgyptPlayer
         string _visKind;
         readonly List<string> _baseOpts;
         long _pendingResumeMs;
+        long _restartAtMs;                 // reopen the current file at this point (after subtitle look changes)
+        string _subFile;                   // subtitle file the user added to the current video
+        string _subStyleKey;
         // Starting/stopping a file can block inside libVLC (damaged or slow files). Those calls run one after
         // another on a background worker, so the window never freezes.
         readonly SemaphoreSlim _engineGate = new SemaphoreSlim(1, 1);
@@ -436,6 +439,7 @@ namespace EgyptPlayer
                 _current.IsCurrent = false;
                 if (recordHistory && _currentIndex >= 0 && _currentIndex != index) _history.Push(_currentIndex);
             }
+            if (index != _currentIndex) _subFile = null;   // an added subtitle belongs to its own video
             _currentIndex = index;
             _current = Playlist[index];
             _current.IsCurrent = true;
@@ -471,6 +475,8 @@ namespace EgyptPlayer
                 return;
             }
 
+            if (!MediaFormats.IsAudio(path)) AddSubtitleStyle(_media);
+
             long resume = 0, resumeLen = 0;
             if (S.ResumePlayback && ResumeStore.TryGet(path, out var entry) && entry.PositionMs > 5000)
             {
@@ -478,7 +484,9 @@ namespace EgyptPlayer
                 resumeLen = entry.LengthMs;
             }
             // Jump there once playback has started (":start-time" used to block seeking back before that point)
-            _pendingResumeMs = resume;
+            _pendingResumeMs = _restartAtMs > 0 ? _restartAtMs : resume;
+            if (_restartAtMs > 0) resume = 0;
+            _restartAtMs = 0;
             _seekTarget = -1;
             HideSeekPreview();
             _preview?.Close();
@@ -514,6 +522,29 @@ namespace EgyptPlayer
             _lastActivity = DateTime.Now.AddSeconds(2);   // show the name for a moment
             RefreshVisualState();
         }
+
+        /// <summary>Subtitle font, size, bold and position from the settings (libVLC text renderer options).</summary>
+        void AddSubtitleStyle(VlcMedia media)
+        {
+            try
+            {
+                var font = (S.SubFont ?? "Arial").Replace("\"", "").Trim();
+                media.AddOption(":freetype-font=" + (font.Length > 0 ? font : "Arial"));
+                media.AddOption(S.SubBold ? ":freetype-bold" : ":no-freetype-bold");
+                media.AddOption(":sub-text-scale=" + Math.Clamp(S.SubSize, 30, 400).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (S.SubPosition != "Bottom")
+                {
+                    // distance from the bottom, in screen pixels of the video area
+                    double h = VideoView.ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY;
+                    if (h < 100) h = SystemParameters.PrimaryScreenHeight;
+                    int margin = (int)(S.SubPosition == "Top" ? h * 0.80 : h * 0.42);
+                    media.AddOption(":sub-margin=" + margin.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+            }
+            catch (Exception ex) { AppPaths.Log(ex); }
+        }
+
+        string SubtitleStyleKey() => $"{S.SubFont}|{S.SubSize}|{S.SubBold}|{S.SubPosition}";
 
         Task OnEngine(Action work) => Task.Run(async () =>
         {
@@ -1443,12 +1474,14 @@ namespace EgyptPlayer
         void OpenSettings()
         {
             if (!Ready) return;
+            _subStyleKey = SubtitleStyleKey();
             var w = new SettingsWindow(_libVLC.Version) { Owner = this };
             _dialogOpen = true;
             bool? r;
             try { r = w.ShowDialog(); } finally { _dialogOpen = false; }
             if (r == true)
             {
+                if (SubtitleStyleKey() != _subStyleKey) ReapplySubtitleStyle();
                 InputMap.Rebuild();
                 _ = PrewarmVisualAsync();
                 ApplyFrameStyle();
@@ -1458,6 +1491,22 @@ namespace EgyptPlayer
             }
             if (w.InstallerStarted) Close();
             RefreshResumeBadges();
+        }
+
+        /// <summary>New subtitle look: reopen the current video where it is (libVLC reads the look when a file opens).</summary>
+        void ReapplySubtitleStyle()
+        {
+            if (!Ready || _current == null || _imageMode || !_hasVideo || !IsActiveState(_mp.State)) return;
+            long at = Math.Max(0, _mp.Time);
+            var sub = _subFile;
+            _restartAtMs = Math.Max(1, at);
+            PlayIndex(_currentIndex, false);
+            if (!string.IsNullOrEmpty(sub) && File.Exists(sub))
+            {
+                var p = _mp;
+                _ = OnEngine(() => { try { p.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(sub), true); } catch { } });
+                _subFile = sub;
+            }
         }
 
         void TakeScreenshot()
@@ -1542,7 +1591,7 @@ namespace EgyptPlayer
                 if (_current != null && !MediaFormats.IsUrl(_current.FullPath))
                     dlg.InitialDirectory = Path.GetDirectoryName(_current.FullPath);
                 _dialogOpen = true;
-                try { if (dlg.ShowDialog(this) == true) _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(dlg.FileName), true); }
+                try { if (dlg.ShowDialog(this) == true) { _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(dlg.FileName), true); _subFile = dlg.FileName; } }
                 finally { _dialogOpen = false; }
             };
             subs.Items.Add(load);
@@ -1836,6 +1885,7 @@ namespace EgyptPlayer
             {
                 if (!IsActiveState(_mp.State)) PlayIndex(_currentIndex, false);
                 _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(w.DownloadedPath), true);
+                _subFile = w.DownloadedPath;
                 ShowOsd(Loc.L("SubLoaded"));
             }
         }

@@ -301,6 +301,27 @@
                     <StackPanel x:Name="SubKeyRows" Margin="0,0,0,14" />
                     <TextBlock Text="{Binding [SubDefaultLang], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                     <ComboBox x:Name="SubLangCombo" Width="240" HorizontalAlignment="Left" Margin="0,0,0,18" />
+
+                    <!-- Subtitle look -->
+                    <TextBlock Text="{Binding [SubLook], Source={x:Static svc:Loc.Instance}}" FontSize="17" FontWeight="SemiBold" Margin="0,4,0,10" />
+                    <WrapPanel Margin="0,0,0,8">
+                        <StackPanel Margin="0,0,24,12">
+                            <TextBlock Text="{Binding [SubFont], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="SubFontCombo" Width="220" HorizontalAlignment="Left" IsEditable="True" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,12">
+                            <TextBlock Text="{Binding [SubSizeLbl], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="SubSizeCombo" Width="120" HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,12">
+                            <TextBlock Text="{Binding [SubPos], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="SubPosCombo" Width="140" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </WrapPanel>
+                    <CheckBox x:Name="SubBoldChk" Content="{Binding [SubBold], Source={x:Static svc:Loc.Instance}}" Margin="0,0,0,10" />
+                    <Border Background="#FF202024" CornerRadius="8" Padding="12" Margin="0,0,0,18" HorizontalAlignment="Left" MinWidth="360">
+                        <TextBlock x:Name="SubSample" Text="مثال للترجمة — Subtitle sample" Foreground="White" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                    </Border>
                     <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="14,12">
                         <TextBlock Text="{Binding [SubSaveNote], Source={x:Static svc:Loc.Instance}}" TextWrapping="Wrap" Foreground="{DynamicResource SubTextBrush}" />
                     </Border>

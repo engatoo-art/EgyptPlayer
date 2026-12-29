@@ -152,6 +152,32 @@ namespace EgyptPlayer
             }
             if (SubLangCombo.SelectedItem == null) SubLangCombo.SelectedIndex = 0;
 
+            // subtitle look
+            var fonts = Fonts.SystemFontFamilies.Select(f => f.Source).Where(n => !n.StartsWith("@", StringComparison.Ordinal))
+                             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+            SubFontCombo.ItemsSource = fonts;
+            SubFontCombo.Text = S.SubFont;
+            FillCombo(SubSizeCombo, new[] { 50, 60, 70, 80, 90, 100, 110, 120, 140, 160, 180, 200, 250, 300 }, S.SubSize);
+            foreach (var (key, val) in new[] { ("SubPosBottom", "Bottom"), ("SubPosMiddle", "Middle"), ("SubPosTop", "Top") })
+            {
+                var it = new ComboBoxItem { Content = Loc.L(key), Tag = val };
+                SubPosCombo.Items.Add(it);
+                if (val == S.SubPosition) SubPosCombo.SelectedItem = it;
+            }
+            if (SubPosCombo.SelectedItem == null) SubPosCombo.SelectedIndex = 0;
+            SubBoldChk.IsChecked = S.SubBold;
+            void Sample()
+            {
+                try { SubSample.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(SubFontCombo.Text) ? "Arial" : SubFontCombo.Text); } catch { }
+                SubSample.FontSize = 20 * ((SubSizeCombo.SelectedItem as int?) ?? 100) / 100.0;
+                SubSample.FontWeight = SubBoldChk.IsChecked == true ? FontWeights.Bold : FontWeights.Normal;
+            }
+            SubFontCombo.SelectionChanged += (s, e) => Dispatcher.BeginInvoke(new Action(Sample));
+            SubFontCombo.LostFocus += (s, e) => Sample();
+            SubSizeCombo.SelectionChanged += (s, e) => Sample();
+            SubBoldChk.Click += (s, e) => Sample();
+            Sample();
+
             // Keyboard & mouse
             LoadKeyRows(S.KeyBindings);
             KeyList.ItemsSource = _keyRows;
@@ -445,6 +471,11 @@ namespace EgyptPlayer
             S.SubSourceKey = _subKeyBoxes["SubSource"].Text.Trim();
             S.OpenSubtitlesKey = _subKeyBoxes["OpenSubtitles"].Text.Trim();
             S.SubtitleLang = (SubLangCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "ar";
+            var font = (SubFontCombo.Text ?? "").Trim();
+            S.SubFont = string.IsNullOrWhiteSpace(font) ? "Arial" : font;
+            if (SubSizeCombo.SelectedItem is int subSz) S.SubSize = subSz;
+            S.SubPosition = (SubPosCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "Bottom";
+            S.SubBold = SubBoldChk.IsChecked == true;
             if (SeekCombo.SelectedItem is int ss) S.SeekStep = ss;
             if (LongSeekCombo.SelectedItem is int ls) S.LongSeekStep = ls;
             if (SkipCombo.SelectedItem is int sk) S.SkipSeconds = sk;
