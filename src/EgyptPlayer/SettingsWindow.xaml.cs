@@ -63,7 +63,8 @@ namespace EgyptPlayer
 
         static readonly int[] SeekSteps = { 1, 2, 3, 5, 10, 15, 20, 30 };
         static readonly int[] LongSeekSteps = { 20, 30, 60, 90, 120, 300, 600 };
-        static readonly int[] SkipSteps = { 5, 10, 15, 20, 30, 45, 60, 90, 120 };
+        static readonly int[] SkipSteps = { 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300 };
+        static readonly int[] PreviewSizes = { 40, 50, 60, 70, 80, 90, 100, 120, 150 };
         static readonly int[] VolumeSteps = { 1, 2, 5, 10 };
         static readonly int[] AutoHideSteps = { 1, 2, 3, 4, 5, 8, 10, 15 };
         static readonly int[] TitleSizes = { 16, 18, 20, 24, 28, 32, 36, 44, 52 };
@@ -97,6 +98,7 @@ namespace EgyptPlayer
             FillCombo(SeekCombo, SeekSteps, S.SeekStep);
             FillCombo(LongSeekCombo, LongSeekSteps, S.LongSeekStep);
             FillCombo(SkipCombo, SkipSteps, S.SkipSeconds);
+            FillCombo(PreviewSizeCombo, PreviewSizes, S.SeekPreviewSize);
             SeekPreviewChk.IsChecked = S.SeekPreview;
             FillCombo(VolStepCombo, VolumeSteps, S.VolumeStep);
 
@@ -446,6 +448,7 @@ namespace EgyptPlayer
             if (SeekCombo.SelectedItem is int ss) S.SeekStep = ss;
             if (LongSeekCombo.SelectedItem is int ls) S.LongSeekStep = ls;
             if (SkipCombo.SelectedItem is int sk) S.SkipSeconds = sk;
+            if (PreviewSizeCombo.SelectedItem is int ps) S.SeekPreviewSize = ps;
             S.SeekPreview = SeekPreviewChk.IsChecked == true;
             if (VolStepCombo.SelectedItem is int vs) S.VolumeStep = vs;
 

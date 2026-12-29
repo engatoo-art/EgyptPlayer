@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -41,6 +42,12 @@ namespace EgyptPlayer
         string _visKind;
         readonly List<string> _baseOpts;
         long _pendingResumeMs;
+        // Starting/stopping a file can block inside libVLC (damaged or slow files). Those calls run one after
+        // another on a background worker, so the window never freezes.
+        readonly SemaphoreSlim _engineGate = new SemaphoreSlim(1, 1);
+        PlaylistItem _endHandledFor;
+        volatile bool _playIssued;          // the engine has really started the current file
+        long _playIssuedTicks;
         SeekPreview _preview;
         // watchdog for damaged files (frozen picture / stuck opening)
         long _stallT = -1;
@@ -488,8 +495,17 @@ namespace EgyptPlayer
             AudioTitle.Text = _current.Name;
             AudioArtist.Text = "";
 
-            _mp.Play(_media);
-            old?.Dispose();
+            var playOn = _mp;
+            var media = _media;
+            _endHandledFor = null;
+            _playIssued = false;
+            _ = OnEngine(() =>
+            {
+                playOn.Play(media);          // stops the previous file inside libVLC — may take a moment
+                Interlocked.Exchange(ref _playIssuedTicks, DateTime.Now.Ticks);
+                _playIssued = true;
+                old?.Dispose();
+            });
 
             TitleText.Text = _current.Name;
             Title = _current.Name + "  —  Egypt.Player";
@@ -497,6 +513,20 @@ namespace EgyptPlayer
             if (resume > 0) ShowOsd(Loc.F("ResumedFrom", Fmt(resume, resumeLen >= 3600000)));
             _lastActivity = DateTime.Now.AddSeconds(2);   // show the name for a moment
             RefreshVisualState();
+        }
+
+        Task OnEngine(Action work) => Task.Run(async () =>
+        {
+            await _engineGate.WaitAsync().ConfigureAwait(false);
+            try { work(); }
+            catch (Exception ex) { AppPaths.Log(ex); }
+            finally { _engineGate.Release(); }
+        });
+
+        void StopAsync(VlcPlayer p)
+        {
+            if (p == null) return;
+            _ = OnEngine(() => { if (p.State != VLCState.Stopped && p.State != VLCState.NothingSpecial) p.Stop(); });
         }
 
         VlcPlayer CreatePlayer(LibVLC engine)
@@ -542,7 +572,7 @@ namespace EgyptPlayer
         {
             if (player == _mp) return;
             var old = _mp;
-            try { if (old.IsPlaying || old.State == VLCState.Paused) old.Stop(); } catch { }
+            StopAsync(old);
             _mp = player;
             VideoView.MediaPlayer = player;
             PushVolume();
@@ -550,6 +580,8 @@ namespace EgyptPlayer
 
         void OnEndReached()
         {
+            if (_current != null && _endHandledFor == _current) return;   // already moved on for this file
+            _endHandledFor = _current;
             if (_recording) FinishRecording();
             if (_current != null)
             {
@@ -626,7 +658,7 @@ namespace EgyptPlayer
             SaveCurrentResume();
             ResumeStore.Save();
             _opening = false;
-            _mp.Stop();
+            StopAsync(_mp);
             RefreshVisualState();
         }
 
@@ -673,12 +705,21 @@ namespace EgyptPlayer
         /// </summary>
         void WatchDamagedFile(VLCState st, long len, long t)
         {
-            if (_current == null || MediaFormats.IsUrl(_current.FullPath) || _imageMode) { _stallT = -1; return; }
+            if (_current == null || _imageMode) { _stallT = -1; return; }
+
+            // The file ended but the "end" message never came (happens with some broken files) → next file
+            if (st == VLCState.Ended && _playIssued && _endHandledFor != _current
+                && (DateTime.Now - new DateTime(Interlocked.Read(ref _playIssuedTicks))).TotalSeconds > 2)
+            {
+                OnEndReached();
+                return;
+            }
+            if (MediaFormats.IsUrl(_current.FullPath)) { _stallT = -1; return; }
 
             if (st == VLCState.Opening && _playStarted != DateTime.MinValue && (DateTime.Now - _playStarted).TotalSeconds > 20)
             {
                 _playStarted = DateTime.MinValue;
-                try { _mp.Stop(); } catch (Exception ex) { AppPaths.Log(ex); }
+                StopAsync(_mp);
                 OnPlayError();
                 return;
             }
@@ -1367,7 +1408,7 @@ namespace EgyptPlayer
             SaveCurrentResume();
             ResumeStore.Save();
             _opening = false;
-            _mp.Stop();
+            StopAsync(_mp);
             Playlist.Clear();
             _history.Clear();
             _shufflePlayed.Clear();
@@ -1581,7 +1622,7 @@ namespace EgyptPlayer
 
         void ShowImage(string path)
         {
-            if (IsActiveState(_mp.State) || _opening) { _opening = false; _mp.Stop(); }
+            if (IsActiveState(_mp.State) || _opening) { _opening = false; StopAsync(_mp); }
             _imageMode = true;
             _hasVideo = true;
             ImagePanel.Visibility = Visibility.Visible;
@@ -1963,12 +2004,46 @@ namespace EgyptPlayer
         void SkipBack_Click(object sender, RoutedEventArgs e) => Seek(-S.SkipSeconds);
         void SkipFwd_Click(object sender, RoutedEventArgs e) => Seek(S.SkipSeconds);
 
+        int _skipIconFor = -1;
+
+        /// <summary>Round arrow with the number of seconds inside (like YouTube): ↺ back, ↻ forward.</summary>
+        static UIElement SkipIcon(int seconds, bool forward)
+        {
+            var g = new Grid { Width = 34, Height = 34 };
+            var arc = new System.Windows.Shapes.Path
+            {
+                StrokeThickness = 2.2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Data = Geometry.Parse(forward
+                    ? "M 26.5,11.5 A 11,11 0 1 1 17,6 M 13,2.2 L 17,6 L 13,9.8"
+                    : "M 7.5,11.5 A 11,11 0 1 0 17,6 M 21,2.2 L 17,6 L 21,9.8"),
+            };
+            arc.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextBrush");
+            g.Children.Add(arc);
+            var num = new TextBlock
+            {
+                Text = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = seconds >= 100 ? 8.5 : 10.5,
+                FontWeight = FontWeights.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0),
+            };
+            num.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            g.Children.Add(num);
+            return g;
+        }
+
         void UpdateSkipButtons()
         {
             int n = S.SkipSeconds;
-            TextBlock Label(string t) => new TextBlock { Text = t, FontFamily = new FontFamily("Segoe UI"), FontSize = 17, FontWeight = FontWeights.Bold };
-            SkipBackBtn.Content = Label("\u00AB" + n);
-            SkipFwdBtn.Content = Label(n + "\u00BB");
+            if (_skipIconFor == n && SkipBackBtn.Content != null) return;
+            _skipIconFor = n;
+            SkipBackBtn.Content = SkipIcon(n, false);
+            SkipFwdBtn.Content = SkipIcon(n, true);
             SkipBackBtn.ToolTip = Loc.F("SkipBackTip", n);
             SkipFwdBtn.ToolTip = Loc.F("SkipFwdTip", n);
         }
@@ -1988,7 +2063,12 @@ namespace EgyptPlayer
             {
                 try
                 {
-                    _preview ??= new SeekPreview(_libVLC, Dispatcher, bmp =>
+                    double shown = Math.Round(224 * Math.Clamp(S.SeekPreviewSize, 30, 200) / 100.0);
+                    if (Math.Abs(SeekPreviewImage.Width - shown) > 0.5) SeekPreviewImage.Width = shown;
+                    var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                    int decodeWidth = (int)Math.Min(480, Math.Round(shown * dpi));
+                    if (_preview != null && _preview.DecodeWidth != decodeWidth) { _preview.Dispose(); _preview = null; }
+                    _preview ??= new SeekPreview(_libVLC, Dispatcher, decodeWidth, bmp =>
                     {
                         if (SeekPreviewBox.Visibility != Visibility.Visible) return;
                         SeekPreviewImage.Source = bmp;

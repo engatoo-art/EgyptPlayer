@@ -165,8 +165,8 @@
 
                         <!-- «10  10» : in the free middle space of a wide window (full screen / maximized) -->
                         <StackPanel x:Name="SkipPanel" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Button x:Name="SkipBackBtn" Style="{StaticResource IconButton}" Width="64" Margin="0,0,10,0" Click="SkipBack_Click" />
-                            <Button x:Name="SkipFwdBtn" Style="{StaticResource IconButton}" Width="64" Click="SkipFwd_Click" />
+                            <Button x:Name="SkipBackBtn" Style="{StaticResource IconButton}" Width="48" Height="44" Margin="0,0,14,0" Click="SkipBack_Click" />
+                            <Button x:Name="SkipFwdBtn" Style="{StaticResource IconButton}" Width="48" Height="44" Click="SkipFwd_Click" />
                         </StackPanel>
 
                         <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
@@ -290,7 +290,7 @@
                 <Border x:Name="SeekPreviewBox" Visibility="Collapsed" Background="#EE101012" CornerRadius="8" Padding="4"
                         BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1">
                     <StackPanel>
-                        <Image x:Name="SeekPreviewImage" Width="224" Stretch="Uniform" Visibility="Collapsed"
+                        <Image x:Name="SeekPreviewImage" Width="157" Stretch="Uniform" Visibility="Collapsed"
                                RenderOptions.BitmapScalingMode="LowQuality" />
                         <TextBlock x:Name="SeekPreviewTime" HorizontalAlignment="Center" FontFamily="{StaticResource MonoFont}"
                                    FontSize="14" FontWeight="SemiBold" Margin="6,3,6,1" Foreground="White" />

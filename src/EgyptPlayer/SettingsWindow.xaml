@@ -122,6 +122,10 @@
                             <ComboBox x:Name="SkipCombo" Width="170" HorizontalAlignment="Left" />
                         </StackPanel>
                         <StackPanel Margin="0,0,24,14">
+                            <TextBlock Text="{Binding [SeekPreviewSize], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="PreviewSizeCombo" Width="170" HorizontalAlignment="Left" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,24,14">
                             <TextBlock Text="{Binding [VolumeStep], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
                             <ComboBox x:Name="VolStepCombo" Width="170" HorizontalAlignment="Left" />
                         </StackPanel>
