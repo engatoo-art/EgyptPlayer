@@ -2150,6 +2150,7 @@ namespace EgyptPlayer
         void HideSeekPreview()
         {
             if (SeekPreviewBox.Visibility != Visibility.Collapsed) SeekPreviewBox.Visibility = Visibility.Collapsed;
+            _preview?.Idle();          // nothing is decoded while the mouse is away from the bar
         }
         void Settings_Click(object sender, RoutedEventArgs e) => OpenSettings();
         void PlaylistToggle_Click(object sender, RoutedEventArgs e) => TogglePlaylist();
