@@ -75,6 +75,11 @@ namespace EgyptPlayer.Services
         public int SkipSeconds { get; set; } = 10;
         /// <summary>Picture of the scene when the mouse moves over the seek bar.</summary>
         public bool SeekPreview { get; set; } = true;
+        // Subtitle look
+        public string SubFont { get; set; } = "Arial";
+        public int SubSize { get; set; } = 100;            // % of the normal size
+        public bool SubBold { get; set; } = true;
+        public string SubPosition { get; set; } = "Bottom"; // Bottom | Middle | Top
         /// <summary>Size of that picture in % (100 = the original 224 px; default 70).</summary>
         public int SeekPreviewSize { get; set; } = 70;
         public int VolumeStep { get; set; } = 5;
@@ -201,6 +206,9 @@ namespace EgyptPlayer.Services
             if (s.LongSeekStep <= 0) s.LongSeekStep = 60;
             if (s.SkipSeconds <= 0 || s.SkipSeconds > 600) s.SkipSeconds = 10;
             if (s.SeekPreviewSize < 30 || s.SeekPreviewSize > 200) s.SeekPreviewSize = 70;
+            if (s.SubSize < 30 || s.SubSize > 400) s.SubSize = 100;
+            if (s.SubPosition != "Middle" && s.SubPosition != "Top") s.SubPosition = "Bottom";
+            if (string.IsNullOrWhiteSpace(s.SubFont)) s.SubFont = "Arial";
             if (s.VolumeStep <= 0) s.VolumeStep = 5;
             return s;
         }
