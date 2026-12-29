@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
-using PixelFormats = System.Windows.Media.PixelFormats;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LibVLCSharp.Shared;
+using PixelFormats = System.Windows.Media.PixelFormats;
 
 namespace EgyptPlayer.Services
 {
@@ -14,103 +15,66 @@ namespace EgyptPlayer.Services
     ///
     /// Kept light on purpose:
     /// - only created when the mouse first hovers the seek bar of a video, and closed when the file changes;
-    /// - a separate, silent, hidden player decodes tiny frames (about 224 px wide) in software with the
-    ///   cheapest decoder settings, and jumps to the nearest key frame (fast seek);
+    /// - a separate, silent, hidden player decodes tiny frames in software with the cheapest decoder settings,
+    ///   and jumps to the nearest key frame (fast seek);
     /// - one picture is requested at a time; while it is being made only the latest mouse position is kept;
     /// - pictures are kept for every 2 seconds of the video, so moving back over a spot shows it at once.
-    /// The libVLC player is only ever touched from the UI thread (never from its own callbacks).
+    ///
+    /// Safety: every opened file gets its own <see cref="Session"/> (player + picture memory + callbacks).
+    /// A session's memory is freed only AFTER its player has completely stopped, on a background thread,
+    /// so libVLC's decoder can never write into freed memory. The libVLC player is never touched from its
+    /// own callbacks.
     /// </summary>
     public sealed class SeekPreview : IDisposable
     {
-        /// <summary>Width the pictures are decoded at (matches the size shown on screen).</summary>
-        public int DecodeWidth { get; }
         const long Bucket = 2000;          // ms per cached picture
-        const int CacheLimit = 160;        // ~160 × 224×126×4 ≈ 18 MB at most
+        const int CacheLimit = 160;
 
         readonly LibVLC _lib;
-        readonly Dispatcher _ui;
         readonly Action<BitmapSource> _onPicture;
         readonly DispatcherTimer _pump;
 
-        MediaPlayer _mp;
-        Media _media;
-        public string Path { get; private set; }
+        /// <summary>Width the pictures are decoded at (matches the size shown on screen).</summary>
+        public int DecodeWidth { get; }
+        public string Path => _s?.Path;
 
-        // picture buffer written by libVLC's decoder thread
-        IntPtr _buf;
-        readonly List<IntPtr> _oldBufs = new List<IntPtr>();
-        int _w, _h;
-        volatile bool _frame;               // a new picture was written
-        volatile bool _firstFrame;          // the player has produced its first picture
-
-        // keep the delegates alive while libVLC holds them
-        MediaPlayer.LibVLCVideoFormatCb _formatCb;
-        MediaPlayer.LibVLCVideoCleanupCb _cleanupCb;
-        MediaPlayer.LibVLCVideoLockCb _lockCb;
-        MediaPlayer.LibVLCVideoDisplayCb _displayCb;
-
+        Session _s;
         long _wanted = -1, _inFlight = -1;
         DateTime _sentAt;
-        bool _nudged, _paused, _broken;
+        bool _nudged;
         readonly Dictionary<long, BitmapSource> _cache = new Dictionary<long, BitmapSource>();
         readonly LinkedList<long> _order = new LinkedList<long>();
 
         public SeekPreview(LibVLC lib, Dispatcher ui, int decodeWidth, Action<BitmapSource> onPicture)
         {
-            DecodeWidth = Math.Clamp(decodeWidth, 64, 480);
             _lib = lib;
-            _ui = ui;
             _onPicture = onPicture;
+            DecodeWidth = Math.Clamp(decodeWidth, 64, 480);
             _pump = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromMilliseconds(50) };
             _pump.Tick += Pump;
-            _formatCb = Format;
-            _cleanupCb = Cleanup;
-            _lockCb = Lock;
-            _displayCb = Display;
         }
 
         /// <summary>Prepares previews for a video file (does nothing if it is already the open one).</summary>
         public void Open(string path)
         {
-            if (string.Equals(path, Path, StringComparison.OrdinalIgnoreCase) && _mp != null) return;
+            if (_s != null && string.Equals(path, _s.Path, StringComparison.OrdinalIgnoreCase)) return;
             Close();
-            Path = path;
-            _broken = false;
             try
             {
-                _media = new Media(_lib, path, FromType.FromPath);
-                foreach (var o in new[]
-                {
-                    ":no-audio", ":no-spu", ":no-sub-autodetect-file",
-                    ":avcodec-hw=none",            // software decode: reliable with picture callbacks
-                    ":avcodec-threads=2",          // stay light, leave the CPU to the main video
-                    ":avcodec-skiploopfilter=4",   // cheapest decoding (a thumbnail doesn't need it)
-                    ":avcodec-fast",
-                    ":input-fast-seek",            // jump to the nearest key frame
-                    ":no-metadata-network-access",
-                })
-                    _media.AddOption(o);
-                _mp = new MediaPlayer(_media);
-                _mp.SetVideoFormatCallbacks(_formatCb, _cleanupCb);
-                _mp.SetVideoCallbacks(_lockCb, null, _displayCb);
-                _mp.EncounteredError += (s, e) => _broken = true;
-                _firstFrame = false;
-                _frame = false;
-                _paused = false;
-                _mp.Play();
+                _s = new Session(_lib, path, DecodeWidth);
                 _pump.Start();
             }
             catch (Exception ex)
             {
                 AppPaths.Log(ex);
-                _broken = true;
+                _s = null;
             }
         }
 
         /// <summary>Asks for the picture at this time (ms). Shown at once if it was made before.</summary>
         public void Request(long ms)
         {
-            if (_mp == null || _broken) return;
+            if (_s == null || _s.Broken) return;
             long key = Math.Max(0, ms / Bucket * Bucket);
             if (_cache.TryGetValue(key, out var bmp)) { _onPicture(bmp); _wanted = -1; return; }
             _wanted = key;
@@ -118,27 +82,27 @@ namespace EgyptPlayer.Services
 
         void Pump(object sender, EventArgs e)
         {
-            if (_mp == null || _broken) return;
+            var s = _s;
+            if (s == null || s.Broken) return;
 
-            if (!_firstFrame)
+            if (!s.FirstFrame)
             {
-                if (_frame) { _firstFrame = true; _frame = false; Pause(); }
+                if (s.TakeFrameFlag()) { s.FirstFrame = true; s.Pause(); }
                 return;
             }
 
             if (_inFlight >= 0)
             {
-                if (_frame)
+                if (s.TakeFrameFlag())
                 {
-                    _frame = false;
-                    var bmp = Snapshot();
+                    var bmp = s.Snapshot();
                     if (bmp != null)
                     {
                         Store(_inFlight, bmp);
                         if (_wanted < 0 || _wanted == _inFlight) _onPicture(bmp);
                     }
                     _inFlight = -1;
-                    Pause();
+                    s.Pause();
                 }
                 else
                 {
@@ -147,9 +111,9 @@ namespace EgyptPlayer.Services
                     {
                         // some files don't show the new picture while paused: let it run for a moment
                         _nudged = true;
-                        try { _mp.SetPause(false); _paused = false; } catch { }
+                        s.Resume();
                     }
-                    else if (waited > 1500) { _inFlight = -1; Pause(); }   // give up on this spot
+                    else if (waited > 1500) { _inFlight = -1; s.Pause(); }   // give up on this spot
                 }
                 if (_inFlight >= 0) return;
             }
@@ -158,29 +122,11 @@ namespace EgyptPlayer.Services
             {
                 _inFlight = _wanted;
                 _wanted = -1;
-                _frame = false;
+                s.TakeFrameFlag();
                 _nudged = false;
                 _sentAt = DateTime.Now;
-                try { _mp.Time = _inFlight; } catch (Exception ex) { AppPaths.Log(ex); _inFlight = -1; }
+                if (!s.SeekTo(_inFlight)) _inFlight = -1;
             }
-        }
-
-        void Pause()
-        {
-            if (_paused || _mp == null) return;
-            try { _mp.SetPause(true); _paused = true; } catch { }
-        }
-
-        BitmapSource Snapshot()
-        {
-            int w = _w, h = _h;
-            IntPtr buf = _buf;
-            if (buf == IntPtr.Zero || w <= 0 || h <= 0) return null;
-            var bytes = new byte[w * h * 4];
-            Marshal.Copy(buf, bytes, 0, bytes.Length);
-            var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgr32, null, bytes, w * 4);
-            bmp.Freeze();
-            return bmp;
         }
 
         void Store(long key, BitmapSource bmp)
@@ -195,65 +141,161 @@ namespace EgyptPlayer.Services
             }
         }
 
-        // ---------------------------------------------------------------- libVLC callbacks (decoder thread)
-        uint Format(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
-        {
-            Marshal.Copy(new[] { (byte)'R', (byte)'V', (byte)'3', (byte)'2' }, 0, chroma, 4);
-            double srcW = Math.Max(1, width), srcH = Math.Max(1, height);
-            int w = (int)Math.Min(DecodeWidth, srcW);
-            w -= w % 2;
-            int h = Math.Max(2, (int)Math.Round(srcH * w / srcW));
-            h -= h % 2;
-            width = (uint)w;
-            height = (uint)h;
-            pitches = (uint)(w * 4);
-            lines = (uint)h;
-            if (_buf != IntPtr.Zero) lock (_oldBufs) _oldBufs.Add(_buf);   // freed when closed
-            _buf = Marshal.AllocHGlobal(w * h * 4);
-            _w = w;
-            _h = h;
-            return 1;
-        }
-
-        void Cleanup(ref IntPtr opaque) { }
-
-        IntPtr Lock(IntPtr opaque, IntPtr planes)
-        {
-            Marshal.WriteIntPtr(planes, _buf);
-            return IntPtr.Zero;
-        }
-
-        void Display(IntPtr opaque, IntPtr picture) => _frame = true;
-
-        // ---------------------------------------------------------------- closing
         public void Close()
         {
             _pump.Stop();
             _cache.Clear();
             _order.Clear();
             _wanted = _inFlight = -1;
-            Path = null;
-            var mp = _mp;
-            var media = _media;
-            var buf = _buf;
-            List<IntPtr> old;
-            lock (_oldBufs) { old = new List<IntPtr>(_oldBufs); _oldBufs.Clear(); }
-            _mp = null;
-            _media = null;
-            _buf = IntPtr.Zero;
-            _w = _h = 0;
-            if (mp == null && media == null && buf == IntPtr.Zero && old.Count == 0) return;
-            // stopping a player can take a moment: do it off the UI thread, then free the picture memory
-            Task.Run(() =>
-            {
-                try { mp?.Stop(); } catch { }
-                try { mp?.Dispose(); } catch { }
-                try { media?.Dispose(); } catch { }
-                if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
-                foreach (var b in old) Marshal.FreeHGlobal(b);
-            });
+            var s = _s;
+            _s = null;
+            s?.Shutdown();        // stops in the background, frees its memory afterwards
         }
 
         public void Dispose() => Close();
+
+        // =================================================================================================
+        /// <summary>One opened file: its own player, picture memory and callbacks.</summary>
+        sealed class Session
+        {
+            public readonly string Path;
+            readonly MediaPlayer _mp;
+            readonly Media _media;
+            readonly int _maxWidth;
+
+            // picture memory written by libVLC's decoder thread; only freed after the player has stopped
+            readonly object _memLock = new object();
+            IntPtr _buf;
+            int _w, _h;
+            readonly List<IntPtr> _allBufs = new List<IntPtr>();
+            int _frame;                     // 1 = a new picture was written
+            volatile bool _closing;
+            bool _paused;
+
+            public bool FirstFrame;
+            public volatile bool Broken;
+
+            // keep the delegates alive while libVLC holds them
+            readonly MediaPlayer.LibVLCVideoFormatCb _formatCb;
+            readonly MediaPlayer.LibVLCVideoCleanupCb _cleanupCb;
+            readonly MediaPlayer.LibVLCVideoLockCb _lockCb;
+            readonly MediaPlayer.LibVLCVideoDisplayCb _displayCb;
+
+            public Session(LibVLC lib, string path, int maxWidth)
+            {
+                Path = path;
+                _maxWidth = maxWidth;
+                _formatCb = Format;
+                _cleanupCb = Cleanup;
+                _lockCb = Lock;
+                _displayCb = Display;
+
+                _media = new Media(lib, path, FromType.FromPath);
+                foreach (var o in new[]
+                {
+                    ":no-audio", ":no-spu", ":no-sub-autodetect-file",
+                    ":avcodec-hw=none",            // software decode: reliable with picture callbacks
+                    ":avcodec-threads=2",          // stay light, leave the CPU to the main video
+                    ":avcodec-skiploopfilter=4",   // cheapest decoding (a thumbnail doesn't need it)
+                    ":avcodec-fast",
+                    ":input-fast-seek",            // jump to the nearest key frame
+                    ":no-metadata-network-access",
+                })
+                    _media.AddOption(o);
+                _mp = new MediaPlayer(_media);
+                _mp.SetVideoFormatCallbacks(_formatCb, _cleanupCb);
+                _mp.SetVideoCallbacks(_lockCb, null, _displayCb);
+                _mp.EncounteredError += (s, e) => Broken = true;
+                _mp.Play();
+            }
+
+            public bool TakeFrameFlag() => Interlocked.Exchange(ref _frame, 0) == 1;
+
+            public void Pause()
+            {
+                if (_paused || _closing) return;
+                try { _mp.SetPause(true); _paused = true; } catch { }
+            }
+
+            public void Resume()
+            {
+                if (_closing) return;
+                try { _mp.SetPause(false); _paused = false; } catch { }
+            }
+
+            public bool SeekTo(long ms)
+            {
+                if (_closing) return false;
+                try { _mp.Time = ms; return true; }
+                catch (Exception ex) { AppPaths.Log(ex); return false; }
+            }
+
+            public BitmapSource Snapshot()
+            {
+                lock (_memLock)
+                {
+                    if (_closing || _buf == IntPtr.Zero || _w <= 0 || _h <= 0) return null;
+                    var bytes = new byte[_w * _h * 4];
+                    Marshal.Copy(_buf, bytes, 0, bytes.Length);
+                    var bmp = BitmapSource.Create(_w, _h, 96, 96, PixelFormats.Bgr32, null, bytes, _w * 4);
+                    bmp.Freeze();
+                    return bmp;
+                }
+            }
+
+            // ---------------------------------------------------------------- libVLC callbacks (decoder thread)
+            uint Format(ref IntPtr opaque, IntPtr chroma, ref uint width, ref uint height, ref uint pitches, ref uint lines)
+            {
+                Marshal.Copy(new[] { (byte)'R', (byte)'V', (byte)'3', (byte)'2' }, 0, chroma, 4);
+                double srcW = Math.Max(1, width), srcH = Math.Max(1, height);
+                int w = (int)Math.Min(_maxWidth, srcW);
+                w = Math.Max(2, w - w % 2);
+                int h = Math.Max(2, (int)Math.Round(srcH * w / srcW));
+                h -= h % 2;
+                width = (uint)w;
+                height = (uint)h;
+                pitches = (uint)(w * 4);
+                lines = (uint)h;
+                lock (_memLock)
+                {
+                    // the previous buffer stays allocated until the session is shut down
+                    _buf = Marshal.AllocHGlobal(w * h * 4);
+                    _allBufs.Add(_buf);
+                    _w = w;
+                    _h = h;
+                }
+                return 1;
+            }
+
+            void Cleanup(ref IntPtr opaque) { }
+
+            IntPtr Lock(IntPtr opaque, IntPtr planes)
+            {
+                // _buf is only ever freed after the player has stopped, so this pointer is always valid
+                Marshal.WriteIntPtr(planes, _buf);
+                return IntPtr.Zero;
+            }
+
+            void Display(IntPtr opaque, IntPtr picture) => Interlocked.Exchange(ref _frame, 1);
+
+            /// <summary>Stop the player off the UI thread, then — and only then — free the picture memory.</summary>
+            public void Shutdown()
+            {
+                _closing = true;
+                Task.Run(() =>
+                {
+                    try { _mp.Stop(); } catch (Exception ex) { AppPaths.Log(ex); }
+                    try { _mp.Dispose(); } catch { }
+                    try { _media.Dispose(); } catch { }
+                    lock (_memLock)
+                    {
+                        foreach (var b in _allBufs) Marshal.FreeHGlobal(b);
+                        _allBufs.Clear();
+                        _buf = IntPtr.Zero;
+                    }
+                    GC.KeepAlive(_formatCb); GC.KeepAlive(_cleanupCb); GC.KeepAlive(_lockCb); GC.KeepAlive(_displayCb);
+                });
+            }
+        }
     }
 }
