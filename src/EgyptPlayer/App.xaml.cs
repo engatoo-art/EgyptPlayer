@@ -49,6 +49,8 @@ namespace EgyptPlayer
 
             DispatcherUnhandledException += (s, ex) => { AppPaths.Log(ex.Exception); ex.Handled = true; };
             AppDomain.CurrentDomain.UnhandledException += (s, ex) => { if (ex.ExceptionObject is Exception x) AppPaths.Log(x); };
+            // a background job that failed must never take the whole player down
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, ex) => { AppPaths.Log(ex.Exception); ex.SetObserved(); };
 
             Settings = AppSettings.Load();
 
