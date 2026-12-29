@@ -188,6 +188,7 @@ namespace EgyptPlayer.Services
             ["Btn_SkipButtons"] = new[] { "Skip back / forward buttons", "زراير الرجوع والتقديم (ثواني)", "Boutons reculer / avancer" },
             ["SkipSeconds"] = new[] { "Skip buttons (seconds)", "زراير الرجوع والتقديم (ثانية)", "Boutons reculer / avancer (secondes)" },
             ["SeekPreview"] = new[] { "Show a picture of the scene when the mouse is over the progress bar", "اعرض صورة صغيرة للمشهد لما الماوس يقف على شريط التشغيل", "Aperçu de la scène au survol de la barre de lecture" },
+            ["SeekPreviewSize"] = new[] { "Scene picture size (%)", "حجم صورة المشهد (%)", "Taille de l'aperçu (%)" },
             ["SkipBackTip"] = new[] { "Back {0} seconds", "رجوع {0} ثانية", "Reculer de {0} secondes" },
             ["SkipFwdTip"] = new[] { "Forward {0} seconds", "تقديم {0} ثانية", "Avancer de {0} secondes" },
             ["Btn_Stop"] = new[] { "Stop", "إيقاف كامل", "Arrêt" },

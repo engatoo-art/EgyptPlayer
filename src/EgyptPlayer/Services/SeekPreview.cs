@@ -22,7 +22,8 @@ namespace EgyptPlayer.Services
     /// </summary>
     public sealed class SeekPreview : IDisposable
     {
-        const int MaxWidth = 224;
+        /// <summary>Width the pictures are decoded at (matches the size shown on screen).</summary>
+        public int DecodeWidth { get; }
         const long Bucket = 2000;          // ms per cached picture
         const int CacheLimit = 160;        // ~160 × 224×126×4 ≈ 18 MB at most
 
@@ -54,8 +55,9 @@ namespace EgyptPlayer.Services
         readonly Dictionary<long, BitmapSource> _cache = new Dictionary<long, BitmapSource>();
         readonly LinkedList<long> _order = new LinkedList<long>();
 
-        public SeekPreview(LibVLC lib, Dispatcher ui, Action<BitmapSource> onPicture)
+        public SeekPreview(LibVLC lib, Dispatcher ui, int decodeWidth, Action<BitmapSource> onPicture)
         {
+            DecodeWidth = Math.Clamp(decodeWidth, 64, 480);
             _lib = lib;
             _ui = ui;
             _onPicture = onPicture;
@@ -198,7 +200,7 @@ namespace EgyptPlayer.Services
         {
             Marshal.Copy(new[] { (byte)'R', (byte)'V', (byte)'3', (byte)'2' }, 0, chroma, 4);
             double srcW = Math.Max(1, width), srcH = Math.Max(1, height);
-            int w = (int)Math.Min(MaxWidth, srcW);
+            int w = (int)Math.Min(DecodeWidth, srcW);
             w -= w % 2;
             int h = Math.Max(2, (int)Math.Round(srcH * w / srcW));
             h -= h % 2;

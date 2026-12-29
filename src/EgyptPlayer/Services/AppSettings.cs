@@ -75,6 +75,8 @@ namespace EgyptPlayer.Services
         public int SkipSeconds { get; set; } = 10;
         /// <summary>Picture of the scene when the mouse moves over the seek bar.</summary>
         public bool SeekPreview { get; set; } = true;
+        /// <summary>Size of that picture in % (100 = the original 224 px; default 70).</summary>
+        public int SeekPreviewSize { get; set; } = 70;
         public int VolumeStep { get; set; } = 5;
 
         // ----- Window & controls -----
@@ -198,6 +200,7 @@ namespace EgyptPlayer.Services
             if (s.SeekStep <= 0) s.SeekStep = 5;
             if (s.LongSeekStep <= 0) s.LongSeekStep = 60;
             if (s.SkipSeconds <= 0 || s.SkipSeconds > 600) s.SkipSeconds = 10;
+            if (s.SeekPreviewSize < 30 || s.SeekPreviewSize > 200) s.SeekPreviewSize = 70;
             if (s.VolumeStep <= 0) s.VolumeStep = 5;
             return s;
         }
