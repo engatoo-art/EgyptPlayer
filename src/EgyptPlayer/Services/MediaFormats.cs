@@ -48,6 +48,7 @@ namespace EgyptPlayer.Services
         public static bool IsPlaylist(string p) => _pls.Contains(Ext(p));
         public static bool IsMedia(string p) => IsVideo(p) || IsAudio(p);
         public static bool IsImage(string p) => _img.Contains(Ext(p));
+        public static bool IsSubtitle(string p) => Subtitles.Contains(Ext(p), StringComparer.OrdinalIgnoreCase);
         /// <summary>Anything the player can open: video, audio or picture.</summary>
         public static bool IsPlayable(string p) => IsMedia(p) || IsImage(p);
 
