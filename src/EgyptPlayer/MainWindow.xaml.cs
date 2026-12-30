@@ -113,7 +113,7 @@ namespace EgyptPlayer
             _startupArgs = args ?? Array.Empty<string>();
             PlaylistList.ItemsSource = Playlist;
             _showRemaining = S.ShowRemaining;
-            _volume = S.RememberVolume ? S.Volume : 80;
+            _volume = S.RememberVolume ? Math.Clamp(S.Volume, 0, 100) : 100;
             _muted = S.RememberVolume && S.Muted;
 
             _baseOpts = new List<string>
@@ -127,6 +127,11 @@ namespace EgyptPlayer
                 "--avcodec-workaround-bugs=1",      // work around badly encoded files
                 "--avcodec-threads=0",              // use all CPU cores when decoding in software
                 "--no-metadata-network-access",     // never wait for the internet to read song tags / art
+                // Clean sound: the Windows engine has no soxr, so pick the Speex resampler at its best quality
+                // (used when the file's sample rate differs from the sound card's, and for A/V sync drift)
+                "--audio-resampler=speex_resampler",
+                "--speex-resampler-quality=10",
+                "--audio-replay-gain-mode=none",    // no automatic gain changes
             };
 
 
@@ -835,7 +840,7 @@ namespace EgyptPlayer
 
         void SetVolume(int v, bool osd = true)
         {
-            _volume = Math.Clamp(v, 0, 150);
+            _volume = Math.Clamp(v, 0, 100);   // over 100 % libVLC adds digital gain (x3.4 at 150 %) = clipping
             S.Volume = _volume;
             if (_muted) { _muted = false; S.Muted = false; }
             PushVolume();
