@@ -86,7 +86,6 @@ static class Program
     // ------------------------------------------------------------------ restore
     static int Restore(string repo, string backup)
     {
-        if (File.Exists(KeyFile)) { Error("Key already exists on this PC / المفتاح موجود بالفعل"); return 1; }
         var pem = File.ReadAllText(backup.Trim('"'));
         var pw = AskPassword("Backup password / باسورد النسخة الاحتياطية: ");
         using var ec = ECDsa.Create();
@@ -103,6 +102,16 @@ static class Program
         {
             Error("This backup does not match the key inside the player. / النسخة دي مش بتاعة مفتاح البرنامج.");
             return 1;
+        }
+        if (File.Exists(KeyFile))
+        {
+            using (var cur = LoadLocal())
+                if (Convert.ToBase64String(cur.ExportSubjectPublicKeyInfo()) == pub) { Ok("This PC already has this key. / الجهاز ده عليه نفس المفتاح بالفعل."); return 0; }
+            Console.WriteLine("This PC has a DIFFERENT key. Replace it with the key from the backup? Type YES:");
+            Console.WriteLine("الجهاز ده عليه مفتاح تاني مختلف. عاوز تستبدله بالمفتاح اللي في النسخة الاحتياطية؟ اكتب YES:");
+            if ((Console.ReadLine() ?? "").Trim() != "YES") { Error("Nothing changed. / ماتغيّرش حاجة."); return 1; }
+            var keep = Path.Combine(KeyDir, $"update-key.replaced-{DateTime.Now:yyyyMMdd-HHmmss}.bin");
+            File.Copy(KeyFile, keep);   // the old key stays on this PC, just set aside
         }
         SaveLocal(ec);
         Ok("Key restored on this PC. / المفتاح اترجع على الجهاز ده.");
@@ -140,6 +149,9 @@ static class Program
         var csproj = File.ReadAllText(Path.Combine(repo, "src", "EgyptPlayer", "EgyptPlayer.csproj"));
         var version = Regex.Match(csproj, @"<Version>\s*([0-9]+\.[0-9]+\.[0-9]+)\s*</Version>").Groups[1].Value;
         if (version.Length == 0) throw new InvalidDataException("Version not found in EgyptPlayer.csproj");
+
+        // 0) users must be able to trust this key: the latest published update.json must be signed with it
+        if (!SameKeyAsPublished(csproj, pub)) return 1;
 
         // 1) the built player must contain this key, or installed copies could never check later updates
         var dll = Path.Combine(repo, "publish", "EgyptPlayer.dll");
@@ -194,6 +206,46 @@ static class Program
         Ok($"Version {version} signed. Upload everything in the \"upload\" folder to public_html/Egyptplayer");
         Console.WriteLine($"النسخة {version} اتوقّعت. ارفع كل اللي في فولدر upload على public_html/Egyptplayer");
         return 0;
+    }
+
+    /// <summary>
+    /// Stops a release signed with a different key than the one installed copies know (e.g. a second PC
+    /// with its own key): their update check would reject it as "not signed".
+    /// </summary>
+    static bool SameKeyAsPublished(string csproj, string pub)
+    {
+        var slug = Regex.Match(csproj, @"<UpdateRepo[^>]*>\s*([^<\s]+)\s*</UpdateRepo>").Groups[1].Value;
+        if (slug.Length == 0) return true;
+        string json;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("EgyptPlayer-ReleaseSigner");
+            using var resp = http.GetAsync($"https://github.com/{slug}/releases/latest/download/update.json").GetAwaiter().GetResult();
+            if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return true;      // nothing published yet
+            resp.EnsureSuccessStatusCode();
+            json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("Could not check GitHub (" + ex.Message + ") — continuing. / ماقدرتش أتأكد من GitHub — هكمّل.");
+            return true;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var payload = Convert.FromBase64String(doc.RootElement.GetProperty("payload").GetString() ?? "");
+            var sig = Convert.FromBase64String(doc.RootElement.GetProperty("signature").GetString() ?? "");
+            using var check = ECDsa.Create();
+            check.ImportSubjectPublicKeyInfo(Convert.FromBase64String(pub), out _);
+            if (check.VerifyData(payload, sig, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)) return true;
+        }
+        catch (Exception) { }
+        Error("STOP: the key on this PC is NOT the key your users' copies know. They would get \"update not signed\".\n" +
+              "Publish from the PC that has the right key, or run 2-restore-key.bat here with that key's backup (.pem).\n" +
+              "وقّف: المفتاح اللي على الجهاز ده مش هو المفتاح اللي البرنامج عند الناس بيعرفه، والتحديث هيترفض عندهم.\n" +
+              "انشر من الجهاز اللي عليه المفتاح الصح، أو شغّل 2-restore-key.bat هنا بملف النسخة الاحتياطية بتاعه.");
+        return false;
     }
 
     // ------------------------------------------------------------------ helpers
