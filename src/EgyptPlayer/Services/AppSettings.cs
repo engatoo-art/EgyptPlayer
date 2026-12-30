@@ -67,7 +67,7 @@ namespace EgyptPlayer.Services
         public string SubSourceKey { get; set; } = "";
         public string SubtitleLang { get; set; } = "ar";
 
-        public int Volume { get; set; } = 80;
+        public int Volume { get; set; } = 100;
         public bool Muted { get; set; }
         public int SeekStep { get; set; } = 5;
         public int LongSeekStep { get; set; } = 60;
@@ -197,6 +197,12 @@ namespace EgyptPlayer.Services
                 if (s.SeekPreviewSize == 70) s.SeekPreviewSize = 65;
                 s.SettingsVersion = 3;
             }
+            if (s.SettingsVersion < 4)
+            {
+                // 2.4.0: anything above 100 % was digital boost that clipped (distorted) the sound
+                s.SettingsVersion = 4;
+            }
+            s.Volume = Math.Clamp(s.Volume, 0, 100);
             s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
             if (s.ShowControlsMode != "AnyMove") s.ShowControlsMode = "Bottom";
             if (!new[] { "None", "Spectrum", "Spectrum3D", "Goom", "ProjectM", "Scope" }.Contains(s.AudioVisual)) s.AudioVisual = "Spectrum";
