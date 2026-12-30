@@ -44,6 +44,7 @@ namespace EgyptPlayer
         long _pendingResumeMs;
         long _restartAtMs;                 // reopen the current file at this point (after subtitle look changes)
         string _subFile;                   // subtitle file the user added to the current video
+        bool _rebuildingEngine;            // a new engine is being started for a new subtitle look
         string _subStyleKey;
         // Starting/stopping a file can block inside libVLC (damaged or slow files). Those calls run one after
         // another on a background worker, so the window never freezes.
@@ -226,10 +227,10 @@ namespace EgyptPlayer
             bool rebuildCache = !cacheOk && !File.Exists(marker);
             try
             {
-                var opts = new List<string>(_baseOpts);
+                var opts = MainEngineOptions();
                 if (rebuildCache) opts.Add("--reset-plugins-cache");
                 var arr = opts.ToArray();
-                var plain = _baseOpts.ToArray();
+                var plain = MainEngineOptions().ToArray();
                 _libVLC = await Task.Run(() =>
                 {
                     LibVLCSharp.Shared.Core.Initialize();
@@ -350,6 +351,14 @@ namespace EgyptPlayer
                     _pendingOpen = (paths.ToList(), append);
                 ShowOsd(Loc.L("EngineLoading"), true);
                 return;
+            }
+            if (_current != null && !_imageMode && _hasVideo && !MediaFormats.IsUrl(_current.FullPath))
+            {
+                var subFile = paths.Select(x => (x ?? "").Trim().Trim('"'))
+                                   .FirstOrDefault(x => File.Exists(x) && MediaFormats.IsSubtitle(x));
+                if (subFile != null) LoadSubtitleFile(Path.GetFullPath(subFile), true);
+                paths = paths.Where(x => !MediaFormats.IsSubtitle((x ?? "").Trim().Trim('"'))).ToList();
+                if (paths.Count == 0) return;
             }
             var items = new List<string>();
             foreach (var raw in paths)
@@ -480,7 +489,16 @@ namespace EgyptPlayer
                 return;
             }
 
-            if (!MediaFormats.IsAudio(path)) AddSubtitleStyle(_media);
+            if (!MediaFormats.IsAudio(path))
+            {
+                // the subtitle the user chose for this video last time comes back by itself
+                var remembered = SubtitleMemory.Get(path);
+                if (remembered != null)
+                {
+                    try { _media.AddSlave(MediaSlaveType.Subtitle, 4, MediaFormats.ToFileUri(remembered)); _subFile = remembered; }
+                    catch (Exception ex) { AppPaths.Log(ex); }
+                }
+            }
 
             long resume = 0, resumeLen = 0;
             if (S.ResumePlayback && ResumeStore.TryGet(path, out var entry) && entry.PositionMs > 5000)
@@ -528,25 +546,39 @@ namespace EgyptPlayer
             RefreshVisualState();
         }
 
-        /// <summary>Subtitle font, size, bold and position from the settings (libVLC text renderer options).</summary>
-        void AddSubtitleStyle(VlcMedia media)
+        /// <summary>
+        /// Subtitle font, size, bold and position from the settings. libVLC's text renderer only reads these
+        /// from the engine itself (not from each file), so they are engine options and a new look needs a new engine.
+        /// </summary>
+        List<string> SubStyleOptions()
         {
+            var o = new List<string>();
             try
             {
                 var font = (S.SubFont ?? "Arial").Replace("\"", "").Trim();
-                media.AddOption(":freetype-font=" + (font.Length > 0 ? font : "Arial"));
-                media.AddOption(S.SubBold ? ":freetype-bold" : ":no-freetype-bold");
-                media.AddOption(":sub-text-scale=" + Math.Clamp(S.SubSize, 30, 400).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                o.Add("--freetype-font=" + (font.Length > 0 ? font : "Arial"));
+                o.Add(S.SubBold ? "--freetype-bold" : "--no-freetype-bold");
+                o.Add("--sub-text-scale=" + Math.Clamp(S.SubSize, 30, 400).ToString(System.Globalization.CultureInfo.InvariantCulture));
                 if (S.SubPosition != "Bottom")
                 {
-                    // distance from the bottom, in screen pixels of the video area
-                    double h = VideoView.ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY;
-                    if (h < 100) h = SystemParameters.PrimaryScreenHeight;
+                    // distance from the bottom, in screen pixels (the screen height: right for full screen,
+                    // and a window shows the video smaller, so the text stays inside it)
+                    double h = SystemParameters.PrimaryScreenHeight * VisualTreeHelper.GetDpi(this).DpiScaleY;
+                    double vh = VideoView.ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY;
+                    if (vh >= 100) h = vh;
                     int margin = (int)(S.SubPosition == "Top" ? h * 0.80 : h * 0.42);
-                    media.AddOption(":sub-margin=" + margin.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    o.Add("--sub-margin=" + margin.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
             }
             catch (Exception ex) { AppPaths.Log(ex); }
+            return o;
+        }
+
+        List<string> MainEngineOptions()
+        {
+            var o = new List<string>(_baseOpts);
+            o.AddRange(SubStyleOptions());
+            return o;
         }
 
         string SubtitleStyleKey() => $"{S.SubFont}|{S.SubSize}|{S.SubBold}|{S.SubPosition}";
@@ -1498,20 +1530,61 @@ namespace EgyptPlayer
             RefreshResumeBadges();
         }
 
-        /// <summary>New subtitle look: reopen the current video where it is (libVLC reads the look when a file opens).</summary>
-        void ReapplySubtitleStyle()
+        /// <summary>
+        /// New subtitle look: start a fresh engine with it (libVLC reads the look only when its engine starts)
+        /// and continue the current video on it from the same second, with the same subtitle.
+        /// </summary>
+        async void ReapplySubtitleStyle()
         {
-            if (!Ready || _current == null || _imageMode || !_hasVideo || !IsActiveState(_mp.State)) return;
-            long at = Math.Max(0, _mp.Time);
-            var sub = _subFile;
-            _restartAtMs = Math.Max(1, at);
-            PlayIndex(_currentIndex, false);
-            if (!string.IsNullOrEmpty(sub) && File.Exists(sub))
+            if (!Ready || _rebuildingEngine) return;
+            _rebuildingEngine = true;
+            try
             {
-                var p = _mp;
-                _ = OnEngine(() => { try { p.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(sub), true); } catch { } });
-                _subFile = sub;
+                bool resume = _current != null && !_imageMode && _hasVideo && _mp == _mpMain && IsActiveState(_mp.State);
+                long at = resume ? Math.Max(1, _mp.Time) : 0;
+                var arr = MainEngineOptions().ToArray();
+                LibVLC lib;
+                try { lib = await Task.Run(() => new LibVLC(arr)); }
+                catch (Exception ex) { AppPaths.Log(ex); return; }
+
+                var oldLib = _libVLC;
+                var oldPlayer = _mpMain;
+                HideSeekPreview();
+                _preview?.Dispose();          // it decodes with the old engine
+                _preview = null;
+                _libVLC = lib;
+                _mpMain = CreatePlayer(lib);
+                if (_mp == oldPlayer)
+                {
+                    _mp = _mpMain;
+                    VideoView.MediaPlayer = _mpMain;
+                    PushVolume();
+                }
+                _ = OnEngine(() =>
+                {
+                    try { oldPlayer.Stop(); } catch { }
+                    try { oldPlayer.Dispose(); } catch { }
+                });
+                // the old engine goes away a little later, when nothing (scene preview, clip saving) can still use it
+                _ = Task.Run(async () => { await Task.Delay(30000); try { oldLib.Dispose(); } catch { } });
+
+                if (resume)
+                {
+                    _restartAtMs = at;
+                    PlayIndex(_currentIndex, false);   // the remembered subtitle is added again by PlayIndex
+                }
             }
+            finally { _rebuildingEngine = false; }
+        }
+
+        void LoadSubtitleFile(string file, bool osd)
+        {
+            if (_current == null || string.IsNullOrEmpty(file)) return;
+            if (!IsActiveState(_mp.State)) PlayIndex(_currentIndex, false);
+            _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(file), true);
+            _subFile = file;
+            SubtitleMemory.Set(_current.FullPath, file);   // next time this video opens with it
+            if (osd) ShowOsd(Loc.L("SubLoaded"));
         }
 
         void TakeScreenshot()
@@ -1596,7 +1669,7 @@ namespace EgyptPlayer
                 if (_current != null && !MediaFormats.IsUrl(_current.FullPath))
                     dlg.InitialDirectory = Path.GetDirectoryName(_current.FullPath);
                 _dialogOpen = true;
-                try { if (dlg.ShowDialog(this) == true) { _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(dlg.FileName), true); _subFile = dlg.FileName; } }
+                try { if (dlg.ShowDialog(this) == true) LoadSubtitleFile(dlg.FileName, false); }
                 finally { _dialogOpen = false; }
             };
             subs.Items.Add(load);
@@ -1888,10 +1961,7 @@ namespace EgyptPlayer
             try { ok = w.ShowDialog(); } finally { _dialogOpen = false; }
             if (ok == true && !string.IsNullOrEmpty(w.DownloadedPath))
             {
-                if (!IsActiveState(_mp.State)) PlayIndex(_currentIndex, false);
-                _mp.AddSlave(MediaSlaveType.Subtitle, MediaFormats.ToFileUri(w.DownloadedPath), true);
-                _subFile = w.DownloadedPath;
-                ShowOsd(Loc.L("SubLoaded"));
+                LoadSubtitleFile(w.DownloadedPath, true);
             }
         }
 
