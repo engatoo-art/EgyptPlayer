@@ -104,6 +104,7 @@
                     <CheckBox x:Name="SingleChk" Content="{Binding [SingleInstance], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="HwChk" Content="{Binding [HardwareDecoding], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="RememberVolChk" Content="{Binding [RememberVolume], Source={x:Static svc:Loc.Instance}}" />
+                    <CheckBox x:Name="SoundBoostChk" Content="{Binding [SoundBoost], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="SeekPreviewChk" Content="{Binding [SeekPreview], Source={x:Static svc:Loc.Instance}}" Margin="0,8,0,0" />
                     <TextBlock Text="{Binding [RestartNote], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}"
                                FontSize="12" Margin="30,2,0,18" />

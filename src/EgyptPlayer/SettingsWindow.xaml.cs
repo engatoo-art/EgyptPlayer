@@ -94,6 +94,7 @@ namespace EgyptPlayer
             SingleChk.IsChecked = S.SingleInstance;
             HwChk.IsChecked = S.HardwareDecoding;
             RememberVolChk.IsChecked = S.RememberVolume;
+            SoundBoostChk.IsChecked = S.SoundBoost;
             FillCombo(SeekCombo, SeekSteps, S.SeekStep);
             FillCombo(LongSeekCombo, LongSeekSteps, S.LongSeekStep);
             FillCombo(SkipCombo, SkipSteps, S.SkipSeconds);
@@ -467,6 +468,7 @@ namespace EgyptPlayer
             S.SingleInstance = SingleChk.IsChecked == true;
             S.HardwareDecoding = HwChk.IsChecked == true;
             S.RememberVolume = RememberVolChk.IsChecked == true;
+            S.SoundBoost = SoundBoostChk.IsChecked == true;
             S.OnTopMode = (OnTopCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "Playing";
             S.SubDLKey = _subKeyBoxes["SubDL"].Text.Trim();
             S.SubSourceKey = _subKeyBoxes["SubSource"].Text.Trim();

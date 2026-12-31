@@ -287,6 +287,7 @@ namespace EgyptPlayer
         string[] VisualOptions(string kind)
         {
             var opts = new List<string>(_baseOpts);
+            opts.AddRange(SoundOptions());
             switch (kind)
             {
                 case "Spectrum": opts.Add("--audio-visual=visual"); opts.Add("--effect-list=spectrum"); break;
@@ -577,9 +578,32 @@ namespace EgyptPlayer
         List<string> MainEngineOptions()
         {
             var o = new List<string>(_baseOpts);
+            o.AddRange(SoundOptions());
             o.AddRange(SubStyleOptions());
             return o;
         }
+
+        /// <summary>
+        /// "Louder, clearer sound": a gentle compressor. Quiet speech comes up, loud peaks are held down,
+        /// so the result is louder without ever going over the limit (no clipping, no distortion).
+        /// Peak math: 0 dB in → −16 + 16/3 + 8 ≈ −2.7 dB out.
+        /// </summary>
+        List<string> SoundOptions()
+        {
+            var o = new List<string>();
+            if (!S.SoundBoost) return o;
+            o.Add("--audio-filter=compressor");
+            o.Add("--compressor-rms-peak=0.2");
+            o.Add("--compressor-attack=20");
+            o.Add("--compressor-release=200");
+            o.Add("--compressor-threshold=-16");
+            o.Add("--compressor-ratio=3");
+            o.Add("--compressor-knee=6");
+            o.Add("--compressor-makeup-gain=8");
+            return o;
+        }
+
+        string EngineKey() => SubtitleStyleKey() + "|" + S.SoundBoost;
 
         string SubtitleStyleKey() => $"{S.SubFont}|{S.SubSize}|{S.SubBold}|{S.SubPosition}";
 
@@ -634,6 +658,20 @@ namespace EgyptPlayer
             _mpVis = CreatePlayer(_libVis);
             _visKind = S.AudioVisual;
             return _mpVis;
+        }
+
+        /// <summary>Forget the music-visualization engines so the next song starts one with the current sound settings.</summary>
+        void DropVisualEngines()
+        {
+            var pre = _prewarmedVis;
+            _prewarmedVis = null;
+            if (pre != null) Task.Run(() => { try { pre.Dispose(); } catch { } });
+            if (_mpVis != null && _mp != _mpVis)
+            {
+                var oldP = _mpVis; var oldL = _libVis;
+                _mpVis = null; _libVis = null; _visKind = null;
+                Task.Run(() => { try { oldP.Stop(); oldP.Dispose(); oldL.Dispose(); } catch { } });
+            }
         }
 
         void SwitchPlayer(VlcPlayer player)
@@ -891,8 +929,15 @@ namespace EgyptPlayer
 
         void PushVolume()
         {
-            try { _mp.Volume = _volume; _mp.Mute = _muted; } catch { }
+            try { _mp.Volume = EngineVolume(_volume); _mp.Mute = _muted; } catch { }
         }
+
+        /// <summary>
+        /// libVLC's Windows sound output cubes its volume (50 % there = 12.5 % of the sound), so the same slider
+        /// position sounded much quieter than in other players. This makes the slider linear: 50 % = half the sound,
+        /// 100 % = the full, untouched sound.
+        /// </summary>
+        static int EngineVolume(int v) => v <= 0 ? 0 : v >= 100 ? 100 : (int)Math.Round(100 * Math.Cbrt(v / 100.0));
 
         void UpdateVolumeUi()
         {
@@ -1511,14 +1556,16 @@ namespace EgyptPlayer
         void OpenSettings()
         {
             if (!Ready) return;
-            _subStyleKey = SubtitleStyleKey();
+            _subStyleKey = EngineKey();
+            bool boostBefore = S.SoundBoost;
             var w = new SettingsWindow(_libVLC.Version) { Owner = this };
             _dialogOpen = true;
             bool? r;
             try { r = w.ShowDialog(); } finally { _dialogOpen = false; }
             if (r == true)
             {
-                if (SubtitleStyleKey() != _subStyleKey) ReapplySubtitleStyle();
+                if (S.SoundBoost != boostBefore) DropVisualEngines();   // songs get the new sound on their next start
+                if (EngineKey() != _subStyleKey) ReapplySubtitleStyle();
                 InputMap.Rebuild();
                 _ = PrewarmVisualAsync();
                 ApplyFrameStyle();
