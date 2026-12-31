@@ -94,7 +94,9 @@ namespace EgyptPlayer
             SingleChk.IsChecked = S.SingleInstance;
             HwChk.IsChecked = S.HardwareDecoding;
             RememberVolChk.IsChecked = S.RememberVolume;
-            SoundBoostChk.IsChecked = S.SoundBoost;
+            BoostCombo.ItemsSource = new[] { Loc.L("Boost0"), Loc.L("Boost1"), Loc.L("Boost2"), Loc.L("Boost3") };
+            BoostCombo.SelectedIndex = Math.Clamp(S.BoostLevel, 0, 3);
+            InitTvPage();
             FillCombo(SeekCombo, SeekSteps, S.SeekStep);
             FillCombo(LongSeekCombo, LongSeekSteps, S.LongSeekStep);
             FillCombo(SkipCombo, SkipSteps, S.SkipSeconds);
@@ -211,6 +213,7 @@ namespace EgyptPlayer
             PageKeyboard.Visibility = tag == "Keyboard" ? Visibility.Visible : Visibility.Collapsed;
             PageMouse.Visibility = tag == "Mouse" ? Visibility.Visible : Visibility.Collapsed;
             PageAssoc.Visibility = tag == "Assoc" ? Visibility.Visible : Visibility.Collapsed;
+            PageTv.Visibility = tag == "Tv" ? Visibility.Visible : Visibility.Collapsed;
             PageSubs.Visibility = tag == "Subs" ? Visibility.Visible : Visibility.Collapsed;
             PageAbout.Visibility = tag == "About" ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -468,7 +471,10 @@ namespace EgyptPlayer
             S.SingleInstance = SingleChk.IsChecked == true;
             S.HardwareDecoding = HwChk.IsChecked == true;
             S.RememberVolume = RememberVolChk.IsChecked == true;
-            S.SoundBoost = SoundBoostChk.IsChecked == true;
+            S.BoostLevel = BoostCombo.SelectedIndex < 0 ? 2 : BoostCombo.SelectedIndex;
+            S.TvShare = TvShareChk.IsChecked == true;
+            S.TvFolders = _tvFolders.ToList();
+            S.TvPin = _tvPin;
             S.OnTopMode = (OnTopCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "Playing";
             S.SubDLKey = _subKeyBoxes["SubDL"].Text.Trim();
             S.SubSourceKey = _subKeyBoxes["SubSource"].Text.Trim();
@@ -525,6 +531,60 @@ namespace EgyptPlayer
         }
 
         void Cancel_Click(object sender, RoutedEventArgs e) => Close();
+
+        // ---------------- Share with TV ----------------
+
+        readonly List<string> _tvFolders = new List<string>();
+        string _tvPin;
+
+        void InitTvPage()
+        {
+            TvShareChk.IsChecked = S.TvShare;
+            _tvFolders.Clear();
+            _tvFolders.AddRange(S.TvFolders ?? new List<string>());
+            _tvPin = string.IsNullOrEmpty(S.TvPin) ? TvShareServer.NewPin() : S.TvPin;
+            var addrs = TvShareServer.LocalAddresses();
+            TvAddrText.Text = addrs.Count == 0 ? "—" : string.Join("   ", addrs);
+            RefreshTvPage();
+        }
+
+        void RefreshTvPage()
+        {
+            TvFolderList.ItemsSource = null;
+            TvFolderList.ItemsSource = _tvFolders.ToList();
+            TvPinText.Text = _tvPin.Length == 6 ? _tvPin.Substring(0, 3) + " " + _tvPin.Substring(3) : _tvPin;
+            if (TvShare.Error == "port") TvStatus.Text = Loc.F("TvPortBusy", TvShareServer.DefaultPort);
+            else if (TvShare.Error.Length > 0) TvStatus.Text = TvShare.Error;
+            else if (TvShare.IsRunning) TvStatus.Text = _tvFolders.Count == 0 ? Loc.L("TvNoFolders") : Loc.L("TvOn");
+            else TvStatus.Text = Loc.L("TvOff");
+        }
+
+        void TvAddFolder_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFolderDialog { Multiselect = true, Title = Loc.L("TvAddFolder") };
+            if (dlg.ShowDialog(this) != true) return;
+            foreach (var f in dlg.FolderNames)
+                if (!_tvFolders.Contains(f, StringComparer.OrdinalIgnoreCase)) _tvFolders.Add(f);
+            if (_tvFolders.Count > 0) TvShareChk.IsChecked = true;   // adding a folder means "I want to share"
+            RefreshTvPage();
+        }
+
+        void TvRemoveFolder_Click(object sender, RoutedEventArgs e)
+        {
+            if (TvFolderList.SelectedItem is string f) _tvFolders.Remove(f);
+            RefreshTvPage();
+        }
+
+        void TvNewPin_Click(object sender, RoutedEventArgs e)
+        {
+            _tvPin = TvShareServer.NewPin();
+            RefreshTvPage();
+        }
+
+        void TvFirewall_Click(object sender, RoutedEventArgs e)
+        {
+            TvStatus.Text = TvShare.AllowThroughFirewall() ? Loc.L("TvFwOk") : Loc.L("TvFwFail");
+        }
 
         static void SelectByTag(ComboBox cb, string tag)
         {

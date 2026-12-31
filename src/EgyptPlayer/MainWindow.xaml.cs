@@ -249,6 +249,7 @@ namespace EgyptPlayer
             _mp = _mpMain;
             VideoView.MediaPlayer = _mp;
             PushVolume();
+            TvShare.Apply(S);                 // "share with TV" server, if the user turned it on
             _uiTimer.Start();
             RefreshVisualState();
 
@@ -301,6 +302,7 @@ namespace EgyptPlayer
 
         void OnClosing(object sender, CancelEventArgs e)
         {
+            TvShare.Stop();
             _uiTimer.Stop();
             _updateTimer.Stop();
             _slideTimer.Stop();
@@ -584,26 +586,49 @@ namespace EgyptPlayer
         }
 
         /// <summary>
-        /// "Louder, clearer sound": a gentle compressor. Quiet speech comes up, loud peaks are held down,
-        /// so the result is louder without ever going over the limit (no clipping, no distortion).
-        /// Peak math: 0 dB in → −16 + 16/3 + 8 ≈ −2.7 dB out.
+        /// Volume boost: a compressor. Quiet speech comes up, loud peaks are held down, so the sound gets louder
+        /// while the loudest moments stay below the limit (no clipping, no distortion). For each level the peak
+        /// math is: 0 dB in → threshold + (−threshold / ratio) + makeup ≈ −3…−4.5 dB out.
+        ///   1 normal : −16 dB, 3:1, +8 dB   → about +5 dB louder
+        ///   2 strong : −22 dB, 4:1, +13 dB  → about +9 dB louder (default)
+        ///   3 maximum: −28 dB, 8:1, +20 dB  → about +14 dB louder (speech as loud as the action)
         /// </summary>
         List<string> SoundOptions()
         {
             var o = new List<string>();
-            if (!S.SoundBoost) return o;
+            string[] p;   // rms/peak, attack ms, release ms, threshold dB, ratio, knee dB, makeup dB
+            switch (Math.Clamp(S.BoostLevel, 0, 3))
+            {
+                case 1: p = new[] { "0.2", "20", "200", "-16", "3", "6", "8" }; break;
+                case 2: p = new[] { "0.4", "10", "160", "-22", "4", "6", "13" }; break;
+                case 3: p = new[] { "0.6", "5", "120", "-28", "8", "4", "20" }; break;
+                default: return o;
+            }
             o.Add("--audio-filter=compressor");
-            o.Add("--compressor-rms-peak=0.2");
-            o.Add("--compressor-attack=20");
-            o.Add("--compressor-release=200");
-            o.Add("--compressor-threshold=-16");
-            o.Add("--compressor-ratio=3");
-            o.Add("--compressor-knee=6");
-            o.Add("--compressor-makeup-gain=8");
+            o.Add("--compressor-rms-peak=" + p[0]);
+            o.Add("--compressor-attack=" + p[1]);
+            o.Add("--compressor-release=" + p[2]);
+            o.Add("--compressor-threshold=" + p[3]);
+            o.Add("--compressor-ratio=" + p[4]);
+            o.Add("--compressor-knee=" + p[5]);
+            o.Add("--compressor-makeup-gain=" + p[6]);
             return o;
         }
 
-        string EngineKey() => SubtitleStyleKey() + "|" + S.SoundBoost;
+        string EngineKey() => SubtitleStyleKey() + "|" + S.BoostLevel;
+
+        /// <summary>New boost level from the right-click menu: applied at once, the video goes on from the same second.</summary>
+        void SetBoost(int level)
+        {
+            level = Math.Clamp(level, 0, 3);
+            if (level == S.BoostLevel) return;
+            S.BoostLevel = level;
+            S.Save();
+            _subStyleKey = EngineKey();
+            DropVisualEngines();
+            ReapplySubtitleStyle();
+            ShowOsd(Loc.L("BoostLabel") + ": " + Loc.L("Boost" + level));
+        }
 
         string SubtitleStyleKey() => $"{S.SubFont}|{S.SubSize}|{S.SubBold}|{S.SubPosition}";
 
@@ -1557,14 +1582,15 @@ namespace EgyptPlayer
         {
             if (!Ready) return;
             _subStyleKey = EngineKey();
-            bool boostBefore = S.SoundBoost;
+            int boostBefore = S.BoostLevel;
             var w = new SettingsWindow(_libVLC.Version) { Owner = this };
             _dialogOpen = true;
             bool? r;
             try { r = w.ShowDialog(); } finally { _dialogOpen = false; }
             if (r == true)
             {
-                if (S.SoundBoost != boostBefore) DropVisualEngines();   // songs get the new sound on their next start
+                TvShare.Apply(S);
+                if (S.BoostLevel != boostBefore) DropVisualEngines();   // songs get the new sound on their next start
                 if (EngineKey() != _subStyleKey) ReapplySubtitleStyle();
                 InputMap.Rebuild();
                 _ = PrewarmVisualAsync();
@@ -1587,7 +1613,7 @@ namespace EgyptPlayer
             _rebuildingEngine = true;
             try
             {
-                bool resume = _current != null && !_imageMode && _hasVideo && _mp == _mpMain && IsActiveState(_mp.State);
+                bool resume = _current != null && !_imageMode && _mp == _mpMain && IsActiveState(_mp.State);
                 long at = resume ? Math.Max(1, _mp.Time) : 0;
                 var arr = MainEngineOptions().ToArray();
                 LibVLC lib;
@@ -1690,6 +1716,17 @@ namespace EgyptPlayer
             catch { }
             audio.IsEnabled = audio.Items.Count > 0;
             m.Items.Add(audio);
+
+            // Volume boost (0 = original … 3 = maximum)
+            var boost = new MenuItem { Header = Loc.L("BoostLabel") };
+            for (int lvl = 0; lvl <= 3; lvl++)
+            {
+                int level = lvl;
+                var mi = new MenuItem { Header = Loc.L("Boost" + level), IsChecked = S.BoostLevel == level };
+                mi.Click += (s, e) => SetBoost(level);
+                boost.Items.Add(mi);
+            }
+            m.Items.Add(boost);
 
             // Subtitles
             var subs = new MenuItem { Header = Loc.L("Subtitles") };

@@ -62,6 +62,12 @@
                             <TextBlock Text="{Binding [Subtitles], Source={x:Static svc:Loc.Instance}}" />
                         </StackPanel>
                     </ListBoxItem>
+                    <ListBoxItem Tag="Tv">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding [TvNav], Source={x:Static svc:Loc.Instance}}" />
+                        </StackPanel>
+                    </ListBoxItem>
                     <ListBoxItem Tag="Assoc">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE8A5;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,12,0" />
@@ -104,7 +110,10 @@
                     <CheckBox x:Name="SingleChk" Content="{Binding [SingleInstance], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="HwChk" Content="{Binding [HardwareDecoding], Source={x:Static svc:Loc.Instance}}" />
                     <CheckBox x:Name="RememberVolChk" Content="{Binding [RememberVolume], Source={x:Static svc:Loc.Instance}}" />
-                    <CheckBox x:Name="SoundBoostChk" Content="{Binding [SoundBoost], Source={x:Static svc:Loc.Instance}}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,8">
+                        <TextBlock Text="{Binding [BoostLabel], Source={x:Static svc:Loc.Instance}}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                        <ComboBox x:Name="BoostCombo" Width="240" ToolTip="{Binding [BoostTip], Source={x:Static svc:Loc.Instance}}" />
+                    </StackPanel>
                     <CheckBox x:Name="SeekPreviewChk" Content="{Binding [SeekPreview], Source={x:Static svc:Loc.Instance}}" Margin="0,8,0,0" />
                     <TextBlock Text="{Binding [RestartNote], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}"
                                FontSize="12" Margin="30,2,0,18" />
@@ -329,6 +338,42 @@
                     </Border>
                     <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="14,12">
                         <TextBlock Text="{Binding [SubSaveNote], Source={x:Static svc:Loc.Instance}}" TextWrapping="Wrap" Foreground="{DynamicResource SubTextBrush}" />
+                    </Border>
+                </StackPanel>
+
+                <!-- ===== Share with TV ===== -->
+                <StackPanel x:Name="PageTv" Visibility="Collapsed">
+                    <TextBlock Text="{Binding [TvTitle], Source={x:Static svc:Loc.Instance}}" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <TextBlock Text="{Binding [TvText], Source={x:Static svc:Loc.Instance}}" TextWrapping="Wrap" Margin="0,0,0,14" />
+                    <CheckBox x:Name="TvShareChk" Content="{Binding [TvEnable], Source={x:Static svc:Loc.Instance}}" Margin="0,0,0,14" />
+                    <TextBlock Text="{Binding [TvFolders], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" Margin="0,0,0,6" />
+                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="4" HorizontalAlignment="Left" MinWidth="440" MaxWidth="600">
+                        <ListBox x:Name="TvFolderList" Background="Transparent" BorderThickness="0" Height="130"
+                                 ItemContainerStyle="{StaticResource ListItemStyle}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                    </Border>
+                    <WrapPanel Margin="0,8,0,14">
+                        <Button Style="{StaticResource AccentButton}" Margin="0,0,10,8" Click="TvAddFolder_Click"
+                                Content="{Binding [TvAddFolder], Source={x:Static svc:Loc.Instance}}" />
+                        <Button Style="{StaticResource TextButton}" Margin="0,0,10,8" Click="TvRemoveFolder_Click"
+                                Content="{Binding [TvRemoveFolder], Source={x:Static svc:Loc.Instance}}" />
+                    </WrapPanel>
+                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="16,14" Margin="0,0,0,12" HorizontalAlignment="Left" MinWidth="440">
+                        <StackPanel>
+                            <TextBlock Text="{Binding [TvCode], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="TvPinText" FontSize="36" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"
+                                       FlowDirection="LeftToRight" HorizontalAlignment="Left" Margin="0,2,0,8" />
+                            <TextBlock Text="{Binding [TvAddress], Source={x:Static svc:Loc.Instance}}" Foreground="{DynamicResource SubTextBrush}" />
+                            <TextBlock x:Name="TvAddrText" FontSize="16" FontWeight="SemiBold" FlowDirection="LeftToRight" HorizontalAlignment="Left"
+                                       TextWrapping="Wrap" Margin="0,2,0,0" />
+                            <Button Style="{StaticResource TextButton}" Margin="0,12,0,0" HorizontalAlignment="Left" Click="TvNewPin_Click"
+                                    Content="{Binding [TvNewCode], Source={x:Static svc:Loc.Instance}}" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="TvStatus" Foreground="{DynamicResource AccentBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <Button Style="{StaticResource TextButton}" HorizontalAlignment="Left" Margin="0,0,0,12" Click="TvFirewall_Click"
+                            Content="{Binding [TvFirewall], Source={x:Static svc:Loc.Instance}}" />
+                    <Border Background="{DynamicResource PanelBrush}" CornerRadius="8" Padding="14,12">
+                        <TextBlock Text="{Binding [TvTip], Source={x:Static svc:Loc.Instance}}" TextWrapping="Wrap" Foreground="{DynamicResource SubTextBrush}" />
                     </Border>
                 </StackPanel>
 
