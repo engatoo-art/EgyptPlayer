@@ -102,6 +102,7 @@ namespace EgyptPlayer.Services
             ["SingleInstance"] = new[] { "Open new files in the same window", "فتح الملفات الجديدة في نفس النافذة", "Ouvrir les nouveaux fichiers dans la même fenêtre" },
             ["HardwareDecoding"] = new[] { "Hardware acceleration (GPU decoding)", "التسريع عبر كارت الشاشة (GPU)", "Accélération matérielle (décodage GPU)" },
             ["RememberVolume"] = new[] { "Remember volume level", "تذكر مستوى الصوت", "Mémoriser le volume" },
+            ["SoundBoost"] = new[] { "Louder, clearer sound (no distortion)", "تعلية الصوت وتوضيح الكلام (من غير تشويش)", "Son plus fort et plus clair (sans distorsion)" },
             ["RestartNote"] = new[] { "Some changes take effect after restarting the player.", "بعض التغييرات تُطبق بعد إعادة تشغيل البرنامج.", "Certains changements prennent effet après le redémarrage." },
             ["SeekStep"] = new[] { "Short seek (seconds)", "التقديم القصير (ثانية)", "Saut court (secondes)" },
             ["LongSeekStep"] = new[] { "Long seek (seconds)", "التقديم الطويل (ثانية)", "Saut long (secondes)" },

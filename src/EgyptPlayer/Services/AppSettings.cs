@@ -68,6 +68,8 @@ namespace EgyptPlayer.Services
         public string SubtitleLang { get; set; } = "ar";
 
         public int Volume { get; set; } = 100;
+        /// <summary>Louder, clearer sound without distortion (a gentle compressor, like "normalize" in other players).</summary>
+        public bool SoundBoost { get; set; } = true;
         public bool Muted { get; set; }
         public int SeekStep { get; set; } = 5;
         public int LongSeekStep { get; set; } = 60;
