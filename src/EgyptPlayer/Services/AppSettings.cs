@@ -68,8 +68,19 @@ namespace EgyptPlayer.Services
         public string SubtitleLang { get; set; } = "ar";
 
         public int Volume { get; set; } = 100;
-        /// <summary>Louder, clearer sound without distortion (a gentle compressor, like "normalize" in other players).</summary>
+        /// <summary>Old on/off switch (2.4.2), only read to move it to BoostLevel.</summary>
         public bool SoundBoost { get; set; } = true;
+        /// <summary>
+        /// Volume boost without distortion: 0 = original sound, 1 = normal, 2 = strong (default), 3 = maximum.
+        /// Done with a compressor (quiet speech up, loud peaks held down), never by pushing the volume past 100 %.
+        /// </summary>
+        public int BoostLevel { get; set; } = 2;
+
+        /// <summary>"Share with TV": the Egypt.Player TV app can play the folders below from this PC.</summary>
+        public bool TvShare { get; set; }
+        public List<string> TvFolders { get; set; } = new List<string>();
+        /// <summary>6-digit code the TV must know (so nobody else on the Wi-Fi can open the shared folders).</summary>
+        public string TvPin { get; set; } = "";
         public bool Muted { get; set; }
         public int SeekStep { get; set; } = 5;
         public int LongSeekStep { get; set; } = 60;
@@ -204,6 +215,13 @@ namespace EgyptPlayer.Services
                 // 2.4.0: anything above 100 % was digital boost that clipped (distorted) the sound
                 s.SettingsVersion = 4;
             }
+            if (s.SettingsVersion < 5)
+            {
+                // 2.5.1: the on/off "sound boost" became levels; "on" was still too quiet, so it moves to "strong"
+                s.BoostLevel = s.SoundBoost ? 2 : 0;
+                s.SettingsVersion = 5;
+            }
+            s.BoostLevel = Math.Clamp(s.BoostLevel, 0, 3);
             s.Volume = Math.Clamp(s.Volume, 0, 100);
             s.AutoHideSeconds = Math.Clamp(s.AutoHideSeconds, 1, 30);
             if (s.ShowControlsMode != "AnyMove") s.ShowControlsMode = "Bottom";
@@ -224,6 +242,8 @@ namespace EgyptPlayer.Services
             if (s.SubPosition != "Middle" && s.SubPosition != "Top") s.SubPosition = "Bottom";
             if (string.IsNullOrWhiteSpace(s.SubFont)) s.SubFont = "Arial";
             if (s.VolumeStep <= 0) s.VolumeStep = 5;
+            s.TvFolders = (s.TvFolders ?? new List<string>()).Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (s.TvPin == null || s.TvPin.Length != 6 || !s.TvPin.All(char.IsDigit)) s.TvPin = TvShareServer.NewPin();
             return s;
         }
 
